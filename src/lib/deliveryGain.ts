@@ -103,6 +103,24 @@ export interface DeliveryGainTotals {
   /** Écart vs emporté = gain livraison + frais de service en plus − Stripe en plus ; null si inconnu. */
   takeawayGap: number | null;
   takeawayGapPerOrder: number | null;
+  /**
+   * Vue globale, par commande (null si l'enseigne n'a pas de réglage de frais).
+   * Ce que le client paie en plus des produits = markup + frais de livraison + frais de service.
+   * Ce que le restaurant paie = course Uber Direct + frais Châtaigne + frais de paiement.
+   */
+  serviceFeesPerOrder: number | null;
+  chataignePerOrder: number | null;
+  paymentPerOrder: number | null;
+  clientExtraPerOrder: number | null;
+  restaurantCostPerOrder: number | null;
+  /** Reste pour le restaurant sur les commandes livrées = ce que le client paie en plus − ce que le restaurant paie. */
+  netDelivery: number | null;
+  netDeliveryPerOrder: number | null;
+  /** Les mêmes commandes à emporter : frais de service emporté − frais Châtaigne − frais de paiement emporté. */
+  takeawayServicePerOrder: number | null;
+  takeawayPaymentPerOrder: number | null;
+  netTakeaway: number | null;
+  netTakeawayPerOrder: number | null;
   /** Part des articles dont on connaît le prix emporté (0 à 100). */
   refCoveragePct: number | null;
   itemsWithoutRef: number;
@@ -124,6 +142,19 @@ export function deliveryGainTotals(rows: DeliveryGainRow[]): DeliveryGainTotals 
   const noRef = sum((r) => r.qty_no_ref);
   const hasGap = priced > 0 && active.some((r) => r.real_orders > 0 && r.takeaway_gap != null);
   const takeawayGap = hasGap ? sum((r) => r.takeaway_gap) : null;
+  // Vue globale : seulement si les frais Châtaigne et de paiement sont réglés pour l'enseigne.
+  const hasNet = hasGap && active.some((r) => r.real_orders > 0 && r.chataigne_fees != null && r.stripe_fees != null && r.real_service_fees != null);
+  const net = (v: number) => (hasNet ? v : null);
+  const service = sum((r) => r.real_service_fees);
+  const chataigne = sum((r) => r.chataigne_fees);
+  const payment = sum((r) => r.stripe_fees);
+  const clientExtra = sum((r) => r.real_markup) + sum((r) => r.real_delivery_fees) + service;
+  const restaurantCost = sum((r) => r.real_cost) + chataigne + payment;
+  const takeawayService = service - sum((r) => r.real_service_extra);
+  const takeawayPayment = payment - sum((r) => r.real_stripe_extra);
+  const netDelivery = net(clientExtra - restaurantCost);
+  const netTakeaway = net(takeawayService - chataigne - takeawayPayment);
+  const per = (v: number | null) => (v == null ? null : div(v, priced));
   return {
     restaurants: active.length,
     orders,
@@ -140,6 +171,17 @@ export function deliveryGainTotals(rows: DeliveryGainRow[]): DeliveryGainTotals 
     stripeExtra: hasGap ? sum((r) => r.real_stripe_extra) : null,
     takeawayGap,
     takeawayGapPerOrder: takeawayGap == null ? null : div(takeawayGap, priced),
+    serviceFeesPerOrder: per(net(service)),
+    chataignePerOrder: per(net(chataigne)),
+    paymentPerOrder: per(net(payment)),
+    clientExtraPerOrder: per(net(clientExtra)),
+    restaurantCostPerOrder: per(net(restaurantCost)),
+    netDelivery,
+    netDeliveryPerOrder: per(netDelivery),
+    takeawayServicePerOrder: per(net(takeawayService)),
+    takeawayPaymentPerOrder: per(net(takeawayPayment)),
+    netTakeaway,
+    netTakeawayPerOrder: per(netTakeaway),
     refCoveragePct: itemQty > 0 ? (100 * (itemQty - noRef)) / itemQty : null,
     itemsWithoutRef: noRef,
   };
@@ -161,7 +203,18 @@ export interface GainFigures {
   gain: number | null; // gain livraison
   svcx: number | null; // frais de service en plus par rapport à l'emporté
   stripex: number | null; // frais Stripe en plus par rapport à l'emporté (estimé)
-  ecart: number | null; // écart vs emporté
+  ecart: number | null; // écart vs emporté = reste livraison − reste emporté
+  chat: number | null; // frais Châtaigne (paliers du mois répartis sur les commandes du restaurant)
+  pay: number | null; // frais de paiement de la commande livrée
+  reste: number | null; // reste pour le restaurant en livraison : markup + frais livraison + frais service − Uber Direct − Châtaigne − paiement
+  resteEmp: number | null; // reste pour le restaurant sur la même commande à emporter
+}
+
+/** Reste livraison et reste emporté à partir des montants d'une ligne (restaurant ou commande). null si un frais est inconnu. */
+export function netFigures(gain: number | null, service: number | null, chataigne: number | null, payment: number | null, gap: number | null): { reste: number | null; resteEmp: number | null } {
+  if (gain == null || service == null || chataigne == null || payment == null) return { reste: null, resteEmp: null };
+  const reste = gain + service - chataigne - payment;
+  return { reste, resteEmp: gap == null ? null : reste - gap };
 }
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -175,13 +228,15 @@ export function restaurantFigures(r: DeliveryGainRow, perOrderMode = false): Gai
   const nPriced = r.real_orders;
   if (nPriced <= 0) {
     const d = perOrderMode ? Math.max(r.orders, 1) : 1;
-    return { art: null, emp: null, mk: r2(r.markup / d), liv: r2(r.delivery_fees / d), svc: null, tot: null, ud: null, km: null, gain: null, svcx: null, stripex: null, ecart: null };
+    return { art: null, emp: null, mk: r2(r.markup / d), liv: r2(r.delivery_fees / d), svc: null, tot: null, ud: null, km: null, gain: null, svcx: null, stripex: null, ecart: null, chat: null, pay: null, reste: null, resteEmp: null };
   }
   const d = perOrderMode ? nPriced : 1;
   const v = (x: number | null) => (x == null ? null : r2(x / d));
   const art = r.real_total == null || r.real_delivery_fees == null || r.real_service_fees == null ? null : r.real_total - r.real_delivery_fees - r.real_service_fees;
   const emp = art == null || r.real_markup == null ? null : art - r.real_markup;
+  const net = netFigures(r.gain_real, r.real_service_fees, r.chataigne_fees, r.stripe_fees, r.takeaway_gap);
   return {
+    chat: v(r.chataigne_fees), pay: v(r.stripe_fees), reste: v(net.reste), resteEmp: v(net.resteEmp),
     art: v(art), emp: v(emp), mk: v(r.real_markup), liv: v(r.real_delivery_fees), svc: v(r.real_service_fees), tot: v(r.real_total),
     ud: v(r.real_cost), km: r.avg_distance_km, gain: v(r.gain_real), svcx: v(r.real_service_extra), stripex: v(r.real_stripe_extra), ecart: v(r.takeaway_gap),
   };
@@ -225,6 +280,8 @@ export interface OfferGainRow {
   gainPerOrder: number | null;
   /** Écart vs emporté, par commande ; null si inconnu. */
   gapPerOrder: number | null;
+  /** Reste pour le restaurant en livraison, par commande ; null si un frais est inconnu. */
+  netPerOrder: number | null;
   lossOrders: number;
   /** Remises accordées sur toutes les commandes de la famille : le coût de l'offre, hors gain livraison. */
   discounts: number;
@@ -250,6 +307,7 @@ export function parseOfferGainRows(data: unknown[] | null | undefined, scope: Ga
       gain: priced > 0 ? nn(r.gain_real) : null,
       gainPerOrder: avg(r.gain_real),
       gapPerOrder: avg(r.takeaway_gap),
+      netPerOrder: avg(netFigures(nn(r.gain_real), nn(r.service_fees), nn(r.chataigne_fees), nn(r.stripe_fees), null).reste),
       lossOrders: n(r.loss_orders),
       discounts: n(r.discounts_all),
       discountPerOrder: div(n(r.discounts_all), orders),
@@ -274,6 +332,14 @@ export interface GainTimelinePoint {
   stripeExtraPerOrder: number | null;
   /** Écart vs emporté par commande ; null si l'enseigne n'a pas de réglage de frais. */
   gapPerOrder: number | null;
+  /** Vue globale par commande ; null si un frais est inconnu. */
+  serviceFeesPerOrder: number | null;
+  chataignePerOrder: number | null;
+  paymentPerOrder: number | null;
+  netDeliveryPerOrder: number | null;
+  takeawayServicePerOrder: number | null;
+  takeawayPaymentPerOrder: number | null;
+  netTakeawayPerOrder: number | null;
 }
 
 const pad2 = (v: number) => String(v).padStart(2, "0");
@@ -304,14 +370,14 @@ export function monthChunks(start: string, end: string): { start: string; end: s
  * Une semaine à cheval sur deux mois reçoit les sommes des deux appels. Les moyennes sont refaites sur la somme.
  */
 export function mergeGainTimeline(chunks: (unknown[] | null | undefined)[]): GainTimelinePoint[] {
-  const KEYS = ["markup", "delivery_fees", "uber_cost", "gain", "service_extra", "stripe_extra", "takeaway_gap"] as const;
+  const KEYS = ["markup", "delivery_fees", "uber_cost", "gain", "service_extra", "stripe_extra", "takeaway_gap", "service_fees", "chataigne_fees", "stripe_fees"] as const;
   type Acc = { orders: number; priced: number } & Record<(typeof KEYS)[number], number | null>;
   const weeks = new Map<string, Acc>();
   for (const chunk of chunks) {
     for (const raw of chunk ?? []) {
       const r = raw as Record<string, unknown>;
       const key = String(r.week_start).slice(0, 10);
-      const acc = weeks.get(key) ?? { orders: 0, priced: 0, markup: null, delivery_fees: null, uber_cost: null, gain: null, service_extra: null, stripe_extra: null, takeaway_gap: null };
+      const acc = weeks.get(key) ?? { orders: 0, priced: 0, markup: null, delivery_fees: null, uber_cost: null, gain: null, service_extra: null, stripe_extra: null, takeaway_gap: null, service_fees: null, chataigne_fees: null, stripe_fees: null };
       acc.orders += n(r.orders);
       acc.priced += n(r.priced_orders);
       for (const k of KEYS) {
@@ -324,7 +390,10 @@ export function mergeGainTimeline(chunks: (unknown[] | null | undefined)[]): Gai
   const avg = (total: number | null, orders: number) => (total == null || orders <= 0 ? null : total / orders);
   return [...weeks.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([weekStart, a]) => ({
+    .map(([weekStart, a]) => {
+      const net = netFigures(a.gain, a.service_fees, a.chataigne_fees, a.stripe_fees, a.takeaway_gap);
+      const sub = (x: number | null, y: number | null) => (x == null || y == null ? null : x - y);
+      return {
       weekStart,
       orders: a.orders,
       pricedOrders: a.priced,
@@ -335,5 +404,13 @@ export function mergeGainTimeline(chunks: (unknown[] | null | undefined)[]): Gai
       serviceExtraPerOrder: avg(a.service_extra, a.priced),
       stripeExtraPerOrder: avg(a.stripe_extra, a.priced),
       gapPerOrder: avg(a.takeaway_gap, a.priced),
-    }));
+      serviceFeesPerOrder: avg(a.service_fees, a.priced),
+      chataignePerOrder: avg(a.chataigne_fees, a.priced),
+      paymentPerOrder: avg(a.stripe_fees, a.priced),
+      netDeliveryPerOrder: avg(net.reste, a.priced),
+      takeawayServicePerOrder: avg(sub(a.service_fees, a.service_extra), a.priced),
+      takeawayPaymentPerOrder: avg(sub(a.stripe_fees, a.stripe_extra), a.priced),
+      netTakeawayPerOrder: avg(net.resteEmp, a.priced),
+      };
+    });
 }

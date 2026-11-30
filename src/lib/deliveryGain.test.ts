@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deliveryGainTotals, mergeGainTimeline, monthChunks, offerInGain, parseDeliveryGainRows, parseOfferGainRows, parseOfferKind, perOrder, restaurantFigures } from "./deliveryGain";
+import { deliveryGainTotals, mergeGainTimeline, monthChunks, netFigures, offerInGain, parseDeliveryGainRows, parseOfferGainRows, parseOfferKind, perOrder, restaurantFigures } from "./deliveryGain";
 
 const row = (o: Record<string, unknown>) => ({
   restaurant_id: "a", restaurant_name: "A", orders: 0, orders_with_offer: 0, markup: 0, delivery_fees: 0,
@@ -195,5 +195,46 @@ describe("mergeGainTimeline", () => {
     expect(points[0].orders).toBe(3);
     expect(points[0].gainPerOrder).toBeNull();
     expect(points[0].gapPerOrder).toBeNull();
+  });
+});
+
+describe("vue globale : ce qui reste au restaurant", () => {
+  // Chicken Street, novembre 2026 (1 → 29), hors taxe, toutes commandes — contrôle en base du 30/11/2026.
+  const november = () => parseDeliveryGainRows([row({
+    orders: 1678, real_orders: 1678, markup: 4947.48, delivery_fees: 6800.49, real_markup: 4947.48, real_delivery_fees: 6800.49,
+    real_cost: 11939.5, gain_real: -191.53, real_total: 50000, real_service_fees: 2785.48, chataigne_fees: 1616.05, stripe_fees: 1238.61,
+    real_service_extra: 1392.74, real_stripe_extra: 229.37, takeaway_gap: 971.84,
+  })]);
+  it("reste livraison = ce que le client paie en plus − ce que le restaurant paie", () => {
+    const t = deliveryGainTotals(november());
+    expect(t.clientExtraPerOrder).toBeCloseTo(14533.45 / 1678, 6);
+    expect(t.restaurantCostPerOrder).toBeCloseTo(14794.16 / 1678, 6);
+    expect(t.netDelivery).toBeCloseTo(-260.71, 2);
+    expect(t.netDeliveryPerOrder).toBeCloseTo(-0.16, 2);
+    expect(t.chataignePerOrder).toBeCloseTo(0.96, 2);
+  });
+  it("reste emporté = frais de service emporté − Châtaigne − paiement emporté, et la différence est l'écart", () => {
+    const t = deliveryGainTotals(november());
+    expect(t.takeawayServicePerOrder).toBeCloseTo(0.83, 2);
+    expect(t.takeawayPaymentPerOrder).toBeCloseTo(0.6, 2);
+    expect(t.netTakeaway).toBeCloseTo(-1232.55, 2);
+    expect((t.netDelivery ?? 0) - (t.netTakeaway ?? 0)).toBeCloseTo(t.takeawayGap ?? 99, 2);
+    const f = restaurantFigures(november()[0], true);
+    expect(f.reste).toBeCloseTo(-0.16, 2);
+    expect(f.resteEmp).toBeCloseTo(-0.73, 2);
+    expect(f.chat).toBeCloseTo(0.96, 2);
+  });
+  it("reste inconnu sans réglage de frais", () => {
+    const t = deliveryGainTotals(parseDeliveryGainRows([row({ orders: 5, real_orders: 5, real_cost: 40, gain_real: -3, real_markup: 12, real_delivery_fees: 25, real_total: 150, real_service_fees: 9.95 })]));
+    expect(t.netDelivery).toBeNull();
+    expect(t.netTakeawayPerOrder).toBeNull();
+    expect(netFigures(-3, 9.95, null, 0.7, null)).toEqual({ reste: null, resteEmp: null });
+  });
+  it("évolution : reste livraison et reste emporté par semaine", () => {
+    const [p] = mergeGainTimeline([[{ week_start: "2026-11-09", orders: 404, priced_orders: 404, markup: 1196.01, delivery_fees: 1693.85, uber_cost: 2928.8,
+      gain: -38.94, service_extra: 335.32, stripe_extra: 55, takeaway_gap: 241.38, service_fees: 670.64, chataigne_fees: 388, stripe_fees: 298 }]]);
+    expect(p.netDeliveryPerOrder).toBeCloseTo((-38.94 + 670.64 - 388 - 298) / 404, 6);
+    expect((p.netDeliveryPerOrder ?? 0) - (p.netTakeawayPerOrder ?? 0)).toBeCloseTo(241.38 / 404, 6);
+    expect(p.takeawayServicePerOrder).toBeCloseTo(0.83, 2);
   });
 });

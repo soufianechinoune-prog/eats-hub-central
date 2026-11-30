@@ -14,8 +14,8 @@ import { cn } from "@/lib/utils";
 import { mergeGainTimeline, monthChunks, type GainScope, type GainTimelinePoint } from "@/lib/deliveryGain";
 
 /**
- * La livraison face à l'emporté, semaine par semaine.
- * La ligne 0 € est l'emporté : au-dessus, une commande livrée laisse plus au restaurant que la même à emporter.
+ * Ce qui reste au restaurant, semaine par semaine : sur une commande livrée, et sur la même commande à emporter.
+ * La ligne 0 € est l'objectif (le restaurant ne paie rien de sa poche).
  * Même calcul que le reste de la page (même périmètre, même vue hors taxe / TTC), regroupé par semaine.
  */
 
@@ -23,8 +23,8 @@ type Rpc = (fn: string, params: Record<string, unknown>) => Promise<{ data: Reco
 const rpc: Rpc = (fn, params) => (supabase.rpc as unknown as Rpc)(fn, params);
 
 // Couleurs prises dans les jetons du thème. Les deux séries se distinguent aussi par le trait (plein / pointillé).
-const GAP_COLOR = "hsl(var(--chart-1))";
-const GAIN_COLOR = "hsl(var(--chart-3))";
+const DELIVERY_COLOR = "hsl(var(--chart-1))";
+const TAKEAWAY_COLOR = "hsl(var(--chart-3))";
 const AXIS = "hsl(var(--muted-foreground))";
 const Y_WIDTH = 56;
 const MARGIN = { top: 8, right: 12, bottom: 0, left: 0 };
@@ -55,7 +55,7 @@ interface Props {
   restaurantIds: string[];
   scope: GainScope;
   tax: "ht" | "ttc";
-  /** Faux si l'enseigne n'a pas de réglage de frais : seule la ligne « gain livraison » est alors tracée. */
+  /** Faux si l'enseigne n'a pas de réglage de frais : seule la ligne « reste après la course » est alors tracée. */
   hasFees: boolean;
 }
 
@@ -84,21 +84,27 @@ export function DeliveryGainTimeline({ start, end, restaurantIds, scope, tax, ha
   const points = useMemo(() => (data ?? []).map((p) => ({ ...p, label: weekLabel(p.weekStart) })), [data]);
   const drawn = points.filter((p) => p.gainPerOrder != null);
   const last = drawn[drawn.length - 1];
-  const headline = last ? (hasFees ? last.gapPerOrder : last.gainPerOrder) : null;
+  // Valeur tracée pour la livraison : le reste global, ou à défaut de réglage de frais le reste après la course.
+  const delivered = (p: GainTimelinePoint) => (hasFees ? p.netDeliveryPerOrder : p.gainPerOrder);
   const dots = drawn.length <= 30;
 
   return (
     <Card>
       <CardContent className="space-y-3 p-4">
         <div>
-          <h2 className="text-lg font-semibold">Dans le temps : la livraison face à l'emporté</h2>
+          <h2 className="text-lg font-semibold">Dans le temps : ce qui reste au restaurant</h2>
           <p className="text-sm text-muted-foreground">
-            Par commande, semaine par semaine, montants {tax === "ht" ? "hors taxe" : "TTC"}.
-            {hasFees && " Au-dessus de la ligne 0 €, une commande livrée laisse plus au restaurant que la même à emporter ; en dessous, elle laisse moins."}
+            Par commande, semaine par semaine, montants {tax === "ht" ? "hors taxe" : "TTC"}. La ligne 0 € est l'objectif : en dessous, le restaurant paie la différence de sa poche.
             {last && (
               <>
                 {" "}Dernière semaine ({weekRange(last.weekStart)}) :{" "}
-                <span className={cn("font-semibold tabular-nums", tone(headline))}>{eur(headline, true)}</span> par commande.
+                <span className={cn("font-semibold tabular-nums", tone(delivered(last)))}>{eur(delivered(last), true)}</span> en livraison
+                {hasFees && (
+                  <>
+                    , <span className={cn("font-semibold tabular-nums", tone(last.netTakeawayPerOrder))}>{eur(last.netTakeawayPerOrder, true)}</span> à emporter
+                  </>
+                )}
+                .
               </>
             )}
           </p>
@@ -115,9 +121,9 @@ export function DeliveryGainTimeline({ start, end, restaurantIds, scope, tax, ha
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
-              {hasFees && <span className="inline-flex items-center gap-1.5"><Key color={GAP_COLOR} /> Écart vs emporté (question 2)</span>}
-              <span className="inline-flex items-center gap-1.5"><Key color={GAIN_COLOR} dashed={hasFees} /> Gain livraison (question 1)</span>
-              <span className="inline-flex items-center gap-1.5"><Key color="hsl(var(--foreground))" thin /> 0 € : {hasFees ? "même résultat qu'à emporter" : "la course est juste couverte"}</span>
+              <span className="inline-flex items-center gap-1.5"><Key color={DELIVERY_COLOR} /> {hasFees ? "Reste sur une commande livrée" : "Reste après la course"}</span>
+              {hasFees && <span className="inline-flex items-center gap-1.5"><Key color={TAKEAWAY_COLOR} dashed /> Reste sur la même commande à emporter</span>}
+              <span className="inline-flex items-center gap-1.5"><Key color="hsl(var(--foreground))" thin /> 0 € : objectif</span>
             </div>
 
             <div className="h-52">
@@ -143,24 +149,26 @@ export function DeliveryGainTimeline({ start, end, restaurantIds, scope, tax, ha
                             {int(p.pricedOrders)} commande{p.pricedOrders > 1 ? "s" : ""}
                             {p.orders > p.pricedOrders && ` (+ ${int(p.orders - p.pricedOrders)} sans course Uber Direct, non comptées)`}
                           </div>
+                          <div className="flex items-center justify-between gap-6">
+                            <span className="inline-flex items-center gap-1.5"><Key color={DELIVERY_COLOR} /> {hasFees ? "Reste en livraison" : "Reste après la course"}</span>
+                            <span className="font-semibold tabular-nums">{eur(delivered(p), true)}</span>
+                          </div>
                           {hasFees && (
                             <div className="flex items-center justify-between gap-6">
-                              <span className="inline-flex items-center gap-1.5"><Key color={GAP_COLOR} /> Écart vs emporté</span>
-                              <span className="font-semibold tabular-nums">{eur(p.gapPerOrder, true)}</span>
+                              <span className="inline-flex items-center gap-1.5"><Key color={TAKEAWAY_COLOR} dashed /> Reste à emporter</span>
+                              <span className="font-semibold tabular-nums">{eur(p.netTakeawayPerOrder, true)}</span>
                             </div>
                           )}
-                          <div className="flex items-center justify-between gap-6">
-                            <span className="inline-flex items-center gap-1.5"><Key color={GAIN_COLOR} dashed={hasFees} /> Gain livraison</span>
-                            <span className="font-semibold tabular-nums">{eur(p.gainPerOrder, true)}</span>
-                          </div>
                           <div className="mt-1.5 space-y-0.5 border-t pt-1.5 text-xs text-muted-foreground">
-                            <div className="flex justify-between gap-6"><span>Markup</span><span className="tabular-nums">{eur(p.markupPerOrder)}</span></div>
-                            <div className="flex justify-between gap-6"><span>Frais de livraison client</span><span className="tabular-nums">{eur(p.feesPerOrder)}</span></div>
+                            <div className="font-medium">Commande livrée</div>
+                            <div className="flex justify-between gap-6"><span>Markup</span><span className="tabular-nums">{eur(p.markupPerOrder, true)}</span></div>
+                            <div className="flex justify-between gap-6"><span>Frais de livraison</span><span className="tabular-nums">{eur(p.feesPerOrder, true)}</span></div>
+                            {hasFees && <div className="flex justify-between gap-6"><span>Frais de service</span><span className="tabular-nums">{eur(p.serviceFeesPerOrder, true)}</span></div>}
                             <div className="flex justify-between gap-6"><span>Course Uber Direct</span><span className="tabular-nums">{eur(p.uberPerOrder == null ? null : -p.uberPerOrder)}</span></div>
                             {hasFees && (
                               <>
-                                <div className="flex justify-between gap-6"><span>Frais de service en plus</span><span className="tabular-nums">{eur(p.serviceExtraPerOrder, true)}</span></div>
-                                <div className="flex justify-between gap-6"><span>Paiement en plus (estimé)</span><span className="tabular-nums">{eur(p.stripeExtraPerOrder == null ? null : -p.stripeExtraPerOrder)}</span></div>
+                                <div className="flex justify-between gap-6"><span>Frais Châtaigne</span><span className="tabular-nums">{eur(p.chataignePerOrder == null ? null : -p.chataignePerOrder)}</span></div>
+                                <div className="flex justify-between gap-6"><span>Frais de paiement</span><span className="tabular-nums">{eur(p.paymentPerOrder == null ? null : -p.paymentPerOrder)}</span></div>
                               </>
                             )}
                           </div>
@@ -168,18 +176,18 @@ export function DeliveryGainTimeline({ start, end, restaurantIds, scope, tax, ha
                       );
                     }}
                   />
-                  <Line
-                    type="linear" dataKey="gainPerOrder" name="Gain livraison" stroke={GAIN_COLOR} strokeWidth={2} strokeDasharray={hasFees ? "5 3" : undefined}
-                    dot={dots ? { r: 2.5, fill: GAIN_COLOR, stroke: "hsl(var(--card))", strokeWidth: 1.5, strokeDasharray: "0" } : false}
-                    activeDot={{ r: 4.5, stroke: "hsl(var(--card))", strokeWidth: 2 }} isAnimationActive={false}
-                  />
                   {hasFees && (
                     <Line
-                      type="linear" dataKey="gapPerOrder" name="Écart vs emporté" stroke={GAP_COLOR} strokeWidth={2.5}
-                      dot={dots ? { r: 3, fill: GAP_COLOR, stroke: "hsl(var(--card))", strokeWidth: 1.5 } : false}
-                      activeDot={{ r: 5, stroke: "hsl(var(--card))", strokeWidth: 2 }} isAnimationActive={false}
+                      type="linear" dataKey="netTakeawayPerOrder" name="Reste à emporter" stroke={TAKEAWAY_COLOR} strokeWidth={2} strokeDasharray="5 3"
+                      dot={dots ? { r: 2.5, fill: TAKEAWAY_COLOR, stroke: "hsl(var(--card))", strokeWidth: 1.5, strokeDasharray: "0" } : false}
+                      activeDot={{ r: 4.5, stroke: "hsl(var(--card))", strokeWidth: 2 }} isAnimationActive={false}
                     />
                   )}
+                  <Line
+                    type="linear" dataKey={hasFees ? "netDeliveryPerOrder" : "gainPerOrder"} name="Reste en livraison" stroke={DELIVERY_COLOR} strokeWidth={2.5}
+                    dot={dots ? { r: 3, fill: DELIVERY_COLOR, stroke: "hsl(var(--card))", strokeWidth: 1.5 } : false}
+                    activeDot={{ r: 5, stroke: "hsl(var(--card))", strokeWidth: 2 }} isAnimationActive={false}
+                  />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -209,8 +217,11 @@ export function DeliveryGainTimeline({ start, end, restaurantIds, scope, tax, ha
                     <TableHeader>
                       <TableRow>
                         <TableHead className="whitespace-nowrap text-xs">Semaine</TableHead>
-                        {["Commandes", "Markup", "Frais livr.", "Uber Direct", "Gain livraison", ...(hasFees ? ["Service en plus", "Paiement en plus", "Écart vs emporté"] : [])].map((h) => (
-                          <TableHead key={h} className={cn("whitespace-nowrap text-right text-xs", (h === "Gain livraison" || h === "Écart vs emporté") && "font-bold text-foreground")}>{h}</TableHead>
+                        {(hasFees
+                          ? ["Commandes", "Markup", "Frais livr.", "Frais service", "Uber Direct", "Châtaigne", "Paiement", "Reste livraison", "Reste emporté", "Livraison − emporté"]
+                          : ["Commandes", "Markup", "Frais livr.", "Uber Direct", "Reste après la course"]
+                        ).map((h) => (
+                          <TableHead key={h} className={cn("whitespace-nowrap text-right text-xs", (h === "Reste livraison" || h === "Reste après la course") && "font-bold text-foreground")}>{h}</TableHead>
                         ))}
                       </TableRow>
                     </TableHeader>
@@ -221,14 +232,18 @@ export function DeliveryGainTimeline({ start, end, restaurantIds, scope, tax, ha
                           <TableCell className="text-right tabular-nums">{int(p.pricedOrders)}</TableCell>
                           <TableCell className="text-right tabular-nums">{eur(p.markupPerOrder)}</TableCell>
                           <TableCell className="text-right tabular-nums">{eur(p.feesPerOrder)}</TableCell>
-                          <TableCell className="text-right tabular-nums">{eur(p.uberPerOrder)}</TableCell>
-                          <TableCell className={cn("text-right font-semibold tabular-nums", tone(p.gainPerOrder))}>{eur(p.gainPerOrder, true)}</TableCell>
-                          {hasFees && (
+                          {hasFees && <TableCell className="text-right tabular-nums">{eur(p.serviceFeesPerOrder)}</TableCell>}
+                          <TableCell className="text-right tabular-nums">{eur(p.uberPerOrder == null ? null : -p.uberPerOrder)}</TableCell>
+                          {hasFees ? (
                             <>
-                              <TableCell className="text-right tabular-nums">{eur(p.serviceExtraPerOrder, true)}</TableCell>
-                              <TableCell className="text-right tabular-nums text-muted-foreground">{eur(p.stripeExtraPerOrder)}</TableCell>
-                              <TableCell className={cn("text-right font-semibold tabular-nums", tone(p.gapPerOrder))}>{eur(p.gapPerOrder, true)}</TableCell>
+                              <TableCell className="text-right tabular-nums">{eur(p.chataignePerOrder == null ? null : -p.chataignePerOrder)}</TableCell>
+                              <TableCell className="text-right tabular-nums">{eur(p.paymentPerOrder == null ? null : -p.paymentPerOrder)}</TableCell>
+                              <TableCell className={cn("text-right font-semibold tabular-nums", tone(p.netDeliveryPerOrder))}>{eur(p.netDeliveryPerOrder, true)}</TableCell>
+                              <TableCell className={cn("text-right tabular-nums", tone(p.netTakeawayPerOrder))}>{eur(p.netTakeawayPerOrder, true)}</TableCell>
+                              <TableCell className={cn("text-right tabular-nums", tone(p.gapPerOrder))}>{eur(p.gapPerOrder, true)}</TableCell>
                             </>
+                          ) : (
+                            <TableCell className={cn("text-right font-semibold tabular-nums", tone(p.gainPerOrder))}>{eur(p.gainPerOrder, true)}</TableCell>
                           )}
                         </TableRow>
                       ))}
