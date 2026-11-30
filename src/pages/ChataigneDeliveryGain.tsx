@@ -28,6 +28,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DeliveryGainTimeline } from "@/components/chataigne/DeliveryGainTimeline";
 
 const eur = (v: number | null | undefined, sign = false) => {
   if (v == null || !Number.isFinite(v)) return "—";
@@ -922,6 +923,9 @@ export default function ChataigneDeliveryGain() {
                   </Question>
                 )}
               </section>
+
+              {/* ---------------- Dans le temps ---------------- */}
+              {hasUber && restaurantIds && <DeliveryGainTimeline start={start} end={end} restaurantIds={restaurantIds} scope={scope} tax={tax} hasFees={hasFees} />}
 
               {/* ---------------- Par restaurant ---------------- */}
               <section className="space-y-3">

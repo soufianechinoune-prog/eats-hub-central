@@ -257,3 +257,83 @@ export function parseOfferGainRows(data: unknown[] | null | undefined, scope: Ga
     };
   });
 }
+
+/* ---------------- Évolution dans le temps (semaine par semaine) ---------------- */
+
+/** Une semaine du graphique : moyennes par commande, sur les commandes dont la course Uber Direct est connue. */
+export interface GainTimelinePoint {
+  /** Lundi de la semaine, au format AAAA-MM-JJ (heure de Paris). */
+  weekStart: string;
+  orders: number;
+  pricedOrders: number;
+  markupPerOrder: number | null;
+  feesPerOrder: number | null;
+  uberPerOrder: number | null;
+  gainPerOrder: number | null;
+  serviceExtraPerOrder: number | null;
+  stripeExtraPerOrder: number | null;
+  /** Écart vs emporté par commande ; null si l'enseigne n'a pas de réglage de frais. */
+  gapPerOrder: number | null;
+}
+
+const pad2 = (v: number) => String(v).padStart(2, "0");
+
+/**
+ * Découpe une période (AAAA-MM-JJ) en mois calendaires. Le graphique calcule chaque mois séparément :
+ * le prix emporté de référence est alors celui du mois, et aucune requête ne porte sur toute l'année d'un coup.
+ */
+export function monthChunks(start: string, end: string): { start: string; end: string }[] {
+  const out: { start: string; end: string }[] = [];
+  if (!start || !end || start > end) return out;
+  let y = Number(start.slice(0, 4));
+  let m = Number(start.slice(5, 7));
+  let from = start;
+  for (;;) {
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const monthEnd = `${y}-${pad2(m)}-${pad2(lastDay)}`;
+    out.push({ start: from, end: monthEnd < end ? monthEnd : end });
+    if (monthEnd >= end) return out;
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+    from = `${y}-${pad2(m)}-01`;
+  }
+}
+
+/**
+ * Réunit les lignes de get_chataigne_delivery_gain_timeline (une liste par mois appelé) en une série par semaine.
+ * Une semaine à cheval sur deux mois reçoit les sommes des deux appels. Les moyennes sont refaites sur la somme.
+ */
+export function mergeGainTimeline(chunks: (unknown[] | null | undefined)[]): GainTimelinePoint[] {
+  const KEYS = ["markup", "delivery_fees", "uber_cost", "gain", "service_extra", "stripe_extra", "takeaway_gap"] as const;
+  type Acc = { orders: number; priced: number } & Record<(typeof KEYS)[number], number | null>;
+  const weeks = new Map<string, Acc>();
+  for (const chunk of chunks) {
+    for (const raw of chunk ?? []) {
+      const r = raw as Record<string, unknown>;
+      const key = String(r.week_start).slice(0, 10);
+      const acc = weeks.get(key) ?? { orders: 0, priced: 0, markup: null, delivery_fees: null, uber_cost: null, gain: null, service_extra: null, stripe_extra: null, takeaway_gap: null };
+      acc.orders += n(r.orders);
+      acc.priced += n(r.priced_orders);
+      for (const k of KEYS) {
+        const v = nn(r[k]);
+        if (v != null) acc[k] = (acc[k] ?? 0) + v;
+      }
+      weeks.set(key, acc);
+    }
+  }
+  const avg = (total: number | null, orders: number) => (total == null || orders <= 0 ? null : total / orders);
+  return [...weeks.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([weekStart, a]) => ({
+      weekStart,
+      orders: a.orders,
+      pricedOrders: a.priced,
+      markupPerOrder: avg(a.markup, a.priced),
+      feesPerOrder: avg(a.delivery_fees, a.priced),
+      uberPerOrder: avg(a.uber_cost, a.priced),
+      gainPerOrder: avg(a.gain, a.priced),
+      serviceExtraPerOrder: avg(a.service_extra, a.priced),
+      stripeExtraPerOrder: avg(a.stripe_extra, a.priced),
+      gapPerOrder: avg(a.takeaway_gap, a.priced),
+    }));
+}

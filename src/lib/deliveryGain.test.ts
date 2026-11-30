@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deliveryGainTotals, offerInGain, parseDeliveryGainRows, parseOfferGainRows, parseOfferKind, perOrder, restaurantFigures } from "./deliveryGain";
+import { deliveryGainTotals, mergeGainTimeline, monthChunks, offerInGain, parseDeliveryGainRows, parseOfferGainRows, parseOfferKind, perOrder, restaurantFigures } from "./deliveryGain";
 
 const row = (o: Record<string, unknown>) => ({
   restaurant_id: "a", restaurant_name: "A", orders: 0, orders_with_offer: 0, markup: 0, delivery_fees: 0,
@@ -146,5 +146,54 @@ describe("deliveryGainTotals", () => {
     expect(r.gain).toBeNull();
     expect(r.gainPerOrder).toBeNull();
     expect(r.discountPerOrder).toBeCloseTo(4, 2);
+  });
+});
+
+describe("monthChunks", () => {
+  it("découpe une période en mois calendaires, bornes comprises", () => {
+    expect(monthChunks("2026-01-01", "2026-03-15")).toEqual([
+      { start: "2026-01-01", end: "2026-01-31" },
+      { start: "2026-02-01", end: "2026-02-28" },
+      { start: "2026-03-01", end: "2026-03-15" },
+    ]);
+  });
+  it("garde une période dans un seul mois telle quelle, et passe l'année", () => {
+    expect(monthChunks("2026-11-03", "2026-11-29")).toEqual([{ start: "2026-11-03", end: "2026-11-29" }]);
+    expect(monthChunks("2026-12-20", "2027-01-05")).toEqual([
+      { start: "2026-12-20", end: "2026-12-31" },
+      { start: "2027-01-01", end: "2027-01-05" },
+    ]);
+    expect(monthChunks("2026-11-30", "2026-11-01")).toEqual([]);
+  });
+});
+
+describe("mergeGainTimeline", () => {
+  // Chicken Street, hors taxe, toutes commandes (contrôle du 30/11/2026). La semaine du 26/10 est à cheval sur octobre et novembre.
+  it("additionne une semaine à cheval sur deux mois et refait les moyennes par commande", () => {
+    const points = mergeGainTimeline([
+      [
+        { week_start: "2026-10-19", orders: "564", priced_orders: "563", markup: "1518.32", delivery_fees: "1943.20", uber_cost: "3979.50", gain: "-517.98", service_extra: "176.79", stripe_extra: "67.53", takeaway_gap: "-408.72" },
+        { week_start: "2026-10-26", orders: "300", priced_orders: "300", markup: "900.00", delivery_fees: "1200.00", uber_cost: "2100.00", gain: "0.00", service_extra: "249.00", stripe_extra: "45.00", takeaway_gap: "204.00" },
+      ],
+      [
+        { week_start: "2026-10-26", orders: "109", priced_orders: "109", markup: "323.73", delivery_fees: "424.37", uber_cost: "786.70", gain: "-38.60", service_extra: "90.47", stripe_extra: "14.24", takeaway_gap: "37.63" },
+        { week_start: "2026-11-02", orders: "478", priced_orders: "478", markup: "1407.78", delivery_fees: "1901.09", uber_cost: "3369.30", gain: "-60.43", service_extra: "396.74", stripe_extra: "68.90", takeaway_gap: "267.41" },
+      ],
+    ]);
+    expect(points.map((p) => p.weekStart)).toEqual(["2026-10-19", "2026-10-26", "2026-11-02"]);
+    expect(points[0].orders).toBe(564);
+    expect(points[0].gainPerOrder).toBeCloseTo(-0.92, 2);
+    expect(points[1].pricedOrders).toBe(409);
+    expect(points[1].gainPerOrder).toBeCloseTo(-38.6 / 409, 6);
+    expect(points[1].gapPerOrder).toBeCloseTo(241.63 / 409, 6);
+    expect(points[2].gapPerOrder).toBeCloseTo(0.56, 2);
+    expect(points[2].uberPerOrder).toBeCloseTo(7.05, 2);
+  });
+  it("laisse l'écart vide quand il n'est pas calculable, et ignore une semaine sans course connue", () => {
+    const points = mergeGainTimeline([[{ week_start: "2026-06-15", orders: 3, priced_orders: 0, gain: null, takeaway_gap: null }], null]);
+    expect(points).toHaveLength(1);
+    expect(points[0].orders).toBe(3);
+    expect(points[0].gainPerOrder).toBeNull();
+    expect(points[0].gapPerOrder).toBeNull();
   });
 });
