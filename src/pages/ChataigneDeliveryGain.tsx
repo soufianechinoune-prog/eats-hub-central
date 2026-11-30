@@ -200,8 +200,8 @@ const SOURCE_TIP: Record<string, string> = {
 };
 
 /** Panneau latéral : la commande du client, article par article, en livraison et à emporter, puis le calcul du gain. */
-function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, tax: pageTax, scope, start, end }: { order: OrderRow | null; restaurantId: string; restaurantName: string; onClose: () => void; tax: TaxMode; scope: GainScope; start: string; end: string }) {
-  // Onglet propre au panneau : on compare hors taxe et TTC sans changer la vue de la page.
+function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, tax: pageTax, scope, start, end, settings }: { order: OrderRow | null; restaurantId: string; restaurantName: string; onClose: () => void; tax: TaxMode; scope: GainScope; start: string; end: string; settings: GainSettings | undefined }) {
+  // Onglet propre au panneau, placé tout en haut : il règle tout le panneau (articles, frais, calcul) sans changer la vue de la page.
   const [tax, setTax] = useState<TaxMode>(pageTax);
   useEffect(() => setTax(pageTax), [pageTax, pageOrder?.order_id]);
   // Même période que la page : le prix emporté de référence dépend de la période, les deux vues doivent donc la partager.
@@ -215,40 +215,24 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
   const { data: head, isLoading: headLoading } = useQuery({
     queryKey: ["chataigne-gain-order-head", pageOrder?.order_id],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("chataigne_orders")
-        .select("chataigne_order_id, raw_payload, total_amount, discount_total_amount")
-        .eq("id", pageOrder!.order_id)
-        .maybeSingle();
+      const { data, error } = await supabase.from("chataigne_orders").select("chataigne_order_id").eq("id", pageOrder!.order_id).maybeSingle();
       if (error) throw error;
-      const payload = (data?.raw_payload ?? null) as { charges?: unknown } | null;
-      const charges = (Array.isArray(payload?.charges) ? payload.charges : []) as { type?: string; amount?: { amount?: number } }[];
-      const charge = (t: string) => charges.filter((c) => c.type === t).reduce((sum, c) => sum + (Number(c.amount?.amount) || 0), 0);
-      return {
-        chataigneOrderId: data?.chataigne_order_id ?? null,
-        service: charge("service"),
-        delivery: charge("delivery"),
-        // Le ticket du client est toujours en TTC, quelle que soit la vue choisie.
-        paid: data?.total_amount == null ? null : Number(data.total_amount),
-        discount: Number(data?.discount_total_amount) || 0,
-      };
+      return { chataigneOrderId: data?.chataigne_order_id ?? null };
     },
     enabled: !!pageOrder,
   });
   const { data: items, isLoading: itemsLoading } = useChataigneOrderItems(head?.chataigneOrderId ?? null);
-  // Prix emporté de chaque article, trouvé comme dans le calcul du markup (même période que la page). Montants TTC.
-  const { data: takeaway, isLoading: takeawayLoading, error: takeawayError } = useQuery<{ prices: Map<string, { price: number | null; source: string | null }>; serviceFee: number | null }, Error>({
+  // Prix emporté de chaque article, trouvé comme dans le calcul du markup (même période que la page). Lus en TTC, convertis à l'affichage.
+  const { data: takeaway, isLoading: takeawayLoading, error: takeawayError } = useQuery<{ prices: Map<string, { price: number | null; source: string | null }> }, Error>({
     queryKey: ["chataigne-gain-order-takeaway-prices", pageOrder?.order_id, start, end],
     queryFn: async () => {
       const { data, error } = await rpc("get_chataigne_delivery_gain_order_items", { p_order_id: pageOrder!.order_id, p_start: start, p_end: end });
       if (error) throw error;
       const prices = new Map<string, { price: number | null; source: string | null }>();
-      let serviceFee: number | null = null;
       for (const r of data ?? []) {
         prices.set(String(r.item_row_id), { price: num(r.takeaway_unit_price), source: r.price_source == null ? null : String(r.price_source) });
-        serviceFee ??= num(r.takeaway_service_fee);
       }
-      return { prices, serviceFee };
+      return { prices };
     },
     enabled: !!pageOrder,
   });
@@ -267,15 +251,19 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
     for (const it of list) if (it.item_id && !owner.has(it.item_id)) owner.set(it.item_id, it.id);
     return { roots: list.filter((it) => it.depth === 0), children, owner };
   }, [items]);
-  const itemsTotal = (items ?? []).reduce((sum, it) => sum + it.quantity * it.unit_price_amount, 0);
-  // Mêmes articles au prix emporté. Comme dans le calcul : un article sans prix emporté connu est compté à son prix livraison (markup 0 €).
-  const takeawayItemsTotal = takeaway ? (items ?? []).reduce((sum, it) => sum + it.quantity * (takeaway.prices.get(it.id)?.price ?? it.unit_price_amount), 0) : null;
   const unknownTakeaway = takeaway ? (items ?? []).some((it) => it.unit_price_amount > 0 && takeaway.prices.get(it.id)?.price == null) : false;
-  const discount = head?.discount ?? 0;
-  const deliveredTotal = head?.paid == null ? null : head.paid + discount; // total livraison hors offre
-  const takeawayTotal = takeawayItemsTotal == null || takeaway?.serviceFee == null ? null : takeawayItemsTotal + takeaway.serviceFee;
+  // Les articles sont lus en TTC. En vue hors taxe, on retire la TVA des articles (taux réglé pour l'enseigne, jamais en dur).
+  const itemDivisor = tax === "ttc" ? 1 : settings?.vatItems == null ? null : 1 + settings.vatItems;
+  const conv = (ttc: number) => (itemDivisor == null ? null : Math.round((ttc / itemDivisor) * 100) / 100);
+  // Les totaux viennent du calcul lui-même (dans la vue choisie) : ils sont donc identiques au détail affiché plus bas.
+  const takeawayService = order?.service_fee == null || order.service_extra == null ? null : Math.round((order.service_fee - order.service_extra) * 100) / 100;
+  const takeawayTotal = order?.items_takeaway == null || takeawayService == null ? null : Math.round((order.items_takeaway + takeawayService) * 100) / 100;
+  const discount = order?.discount ?? 0;
+  const ht = tax === "ht";
+  const vatNote = (rate: number | null | undefined) => `TVA ${pct(rate)} ${ht ? "retirée" : "comprise"}`;
 
   const wait = takeawayLoading ? "…" : "—";
+  const waitOrder = !order && otherLoading ? "…" : "—";
   const gapCell = (delivered: number | null | undefined, away: number | null | undefined) => {
     const g = delivered == null || away == null ? null : Math.round((delivered - away) * 100) / 100;
     return <span className={cn("hidden text-right tabular-nums sm:block", g == null || g === 0 ? "text-muted-foreground" : tone(g))}>{g == null ? "" : eur(g, true)}</span>;
@@ -284,7 +272,9 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
   const renderItem = (it: ChataigneOrderItemRow, level: number): React.ReactNode => {
     const paid = it.unit_price_amount > 0;
     const ref = takeaway?.prices.get(it.id);
-    const away = paid && ref?.price != null ? it.quantity * ref.price : null;
+    const delivered = paid ? conv(it.quantity * it.unit_price_amount) : null;
+    const away = paid && ref?.price != null ? conv(it.quantity * ref.price) : null;
+    const known = paid && ref?.price != null;
     return (
       <Fragment key={it.id}>
         <div className={cn(GRID, "py-1", level === 0 ? "text-sm font-medium" : "text-sm text-muted-foreground")}>
@@ -292,25 +282,28 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
             {it.quantity > 1 || level === 0 ? `${it.quantity} × ` : ""}
             {it.item_name ?? "Article"}
           </span>
-          <span className="whitespace-nowrap text-right tabular-nums">{paid ? eur(it.quantity * it.unit_price_amount) : ""}</span>
+          <span className="whitespace-nowrap text-right tabular-nums">{paid ? eur(delivered) : ""}</span>
           <span
-            className={cn("whitespace-nowrap text-right tabular-nums", paid && away == null && "text-xs font-normal text-muted-foreground")}
-            title={!paid ? undefined : away != null ? SOURCE_TIP[ref?.source ?? ""] : takeaway ? "Prix emporté inconnu pour cet article : son markup est compté pour 0 €." : undefined}
+            className={cn("whitespace-nowrap text-right tabular-nums", paid && !known && "text-xs font-normal text-muted-foreground")}
+            title={!paid ? undefined : known ? SOURCE_TIP[ref?.source ?? ""] : takeaway ? "Prix emporté inconnu pour cet article : son markup est compté pour 0 €." : undefined}
           >
-            {!paid ? "" : away != null ? eur(away) : takeaway ? "inconnu" : wait}
+            {!paid ? "" : known ? eur(away) : takeaway ? "inconnu" : wait}
           </span>
-          {gapCell(paid ? it.quantity * it.unit_price_amount : null, away)}
+          {gapCell(delivered, away)}
         </div>
         {(it.item_id && tree.owner.get(it.item_id) === it.id ? tree.children.get(it.item_id) ?? [] : []).map((c) => renderItem(c, level + 1))}
       </Fragment>
     );
   };
-  /** Ligne de total du comparatif : intitulé, montant livraison, montant emporté, écart. */
-  const cmpLine = (label: string, delivered: number | null | undefined, away: number | null | undefined, opts: { strong?: boolean; awayText?: string; noGap?: boolean } = {}) => (
+  /** Ligne de total du comparatif : intitulé (et sa TVA), montant livraison, montant emporté, écart. */
+  const cmpLine = (label: string, delivered: number | null | undefined, away: number | null | undefined, opts: { strong?: boolean; awayText?: string; noGap?: boolean; note?: string } = {}) => (
     <div className={cn(GRID, "py-1 text-sm", opts.strong && "font-semibold")}>
-      <span className={cn(!opts.strong && "text-muted-foreground")}>{label}</span>
-      <span className="whitespace-nowrap text-right tabular-nums">{eur(delivered ?? null)}</span>
-      <span className={cn("whitespace-nowrap text-right tabular-nums", opts.awayText != null && "font-normal text-muted-foreground")}>{opts.awayText ?? (away == null ? wait : eur(away))}</span>
+      <span className={cn(!opts.strong && "text-muted-foreground")}>
+        {label}
+        {opts.note && <span className="ml-2 whitespace-nowrap text-[11px] font-normal text-muted-foreground/80">{opts.note}</span>}
+      </span>
+      <span className="whitespace-nowrap text-right tabular-nums">{delivered == null ? waitOrder : eur(delivered)}</span>
+      <span className={cn("whitespace-nowrap text-right tabular-nums", opts.awayText != null && "font-normal text-muted-foreground")}>{opts.awayText ?? (away == null ? waitOrder : eur(away))}</span>
       {opts.noGap ? <span className="hidden sm:block" /> : gapCell(delivered, opts.awayText != null ? 0 : away)}
     </div>
   );
@@ -327,11 +320,23 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
               </SheetDescription>
             </SheetHeader>
 
-            <div className="mt-6 space-y-6">
+            <div className="sticky -top-6 z-10 -mx-6 mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background px-6 py-2">
+              <Tabs value={tax} onValueChange={(v) => setTax(v as TaxMode)}>
+                <TabsList className="h-8">
+                  <TabsTrigger value="ht" className="px-3 py-1 text-xs" title="Ce qui reste réellement au restaurant, TVA retirée">Hors taxe</TabsTrigger>
+                  <TabsTrigger value="ttc" className="px-3 py-1 text-xs" title="Montants TVA comprise, comme sur le ticket du client">TTC</TabsTrigger>
+                </TabsList>
+              </Tabs>
+              <span className="text-xs text-muted-foreground">
+                {ht ? "TVA retirée de chaque ligne" : "TVA comprise, comme sur le ticket du client"} : articles {pct(settings?.vatItems)}, frais de livraison et de service {pct(settings?.vatFees)}, course Uber Direct {pct(settings?.vatUber)}.
+              </span>
+            </div>
+
+            <div className="mt-4 space-y-6">
               <section>
                 <h3 className="text-sm font-semibold">La commande, en livraison et à emporter</h3>
                 <p className="mb-2 text-xs text-muted-foreground">
-                  Prix TTC, comme sur le ticket du client. La colonne « Emporté » donne le prix du même article quand le client vient le chercher.
+                  La colonne « Emporté » donne le prix du même article quand le client vient le chercher. Montants {ht ? "hors taxe" : "TTC"}.
                 </p>
                 {headLoading || itemsLoading ? (
                   <Skeleton className="h-32 w-full" />
@@ -353,21 +358,23 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
                   </div>
                 )}
                 {takeawayError && <p className="mt-2 text-xs text-destructive">Les prix à emporter n'ont pas pu être chargés : {takeawayError.message}</p>}
+                {otherError && !order && <p className="mt-2 text-xs text-destructive">Les totaux de cette vue n'ont pas pu être chargés : {otherError.message}</p>}
                 <div className="mt-3 px-3">
-                  {cmpLine("Articles", itemsTotal, takeawayItemsTotal)}
-                  {cmpLine("Frais de livraison", head?.delivery ?? null, 0, { awayText: "aucun" })}
-                  {cmpLine("Frais de service", head?.service ?? null, takeaway?.serviceFee)}
+                  {cmpLine("Articles", order?.items_delivery, order?.items_takeaway, { note: vatNote(settings?.vatItems) })}
+                  {cmpLine("Frais de livraison", order?.delivery_fee, 0, { awayText: "aucun", note: vatNote(settings?.vatFees) })}
+                  {cmpLine("Frais de service", order?.service_fee, takeawayService, { note: vatNote(settings?.vatFees) })}
                   <div className="mt-1 border-t pt-1">
-                    {cmpLine(discount > 0 ? "Total hors offre" : "Total payé par le client (TTC)", deliveredTotal, takeawayTotal, { strong: discount === 0 })}
+                    {cmpLine(discount > 0 ? `Total hors offre (${ht ? "hors taxe" : "TTC"})` : ht ? "Total hors taxe" : "Total payé par le client (TTC)", order?.total_amount, takeawayTotal, { strong: discount === 0 })}
                     {discount > 0 && (
                       <>
                         {cmpLine(`Offre${pageOrder.offer_label ? ` « ${pageOrder.offer_label} »` : ""}`, -discount, null, { awayText: "", noGap: true })}
-                        {cmpLine("Total payé par le client (TTC)", head?.paid ?? null, null, { strong: true, awayText: "", noGap: true })}
+                        {cmpLine(ht ? "Total après offre (hors taxe)" : "Total payé par le client (TTC)", order?.paid_amount, null, { strong: true, awayText: "", noGap: true })}
                       </>
                     )}
                   </div>
                   <p className="pt-1 text-xs text-muted-foreground">
                     L'écart sur les articles est le markup. Passez la souris sur un prix emporté pour voir d'où il vient.
+                    {ht && " Hors taxe, chaque ligne est arrondie au centime : la somme des lignes peut différer d'un centime du total."}
                     {unknownTakeaway && " Un article sans prix emporté connu est compté au même prix des deux côtés (markup 0 €)."}
                     {discount > 0 && " La comparaison se fait hors offre : la remise est suivie à part."}
                   </p>
@@ -375,15 +382,7 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
               </section>
 
               <section>
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold">Ce que la livraison rapporte au restaurant</h3>
-                  <Tabs value={tax} onValueChange={(v) => setTax(v as TaxMode)}>
-                    <TabsList className="h-8">
-                      <TabsTrigger value="ht" className="px-3 py-1 text-xs" title="Ce qui reste réellement au restaurant, TVA retirée">Hors taxe</TabsTrigger>
-                      <TabsTrigger value="ttc" className="px-3 py-1 text-xs" title="Montants TVA comprise">TTC</TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                </div>
+                <h3 className="mb-2 text-sm font-semibold">Ce que la livraison rapporte au restaurant <span className="font-normal text-muted-foreground">· {ht ? "hors taxe" : "TTC"}</span></h3>
                 {!order ? (
                   otherError ? (
                     <p className="text-sm text-destructive">Cette vue n'a pas pu être chargée : {otherError.message}</p>
@@ -507,7 +506,7 @@ const orderFigures = (o: OrderRow): GainFigures => ({
 });
 
 /** Détail commande par commande d'un restaurant (période et périmètre sélectionnés). */
-function OrdersDetail({ restaurantId, restaurantName, start, end, cols, scope, tax }: { restaurantId: string; restaurantName: string; start: string; end: string; cols: FigCol[]; scope: GainScope; tax: TaxMode }) {
+function OrdersDetail({ restaurantId, restaurantName, start, end, cols, scope, tax, settings }: { restaurantId: string; restaurantName: string; start: string; end: string; cols: FigCol[]; scope: GainScope; tax: TaxMode; settings: GainSettings | undefined }) {
   const [selected, setSelected] = useState<OrderRow | null>(null);
   const { data, isLoading, error } = useQuery<OrderRow[], Error>({
     queryKey: ["chataigne-delivery-gain-orders", restaurantId, start, end, scope, tax],
@@ -526,7 +525,7 @@ function OrdersDetail({ restaurantId, restaurantName, start, end, cols, scope, t
 
   return (
     <div className="overflow-x-auto rounded-md border bg-background">
-      <OrderSheet order={selected} restaurantId={restaurantId} restaurantName={restaurantName} onClose={() => setSelected(null)} tax={tax} scope={scope} start={start} end={end} />
+      <OrderSheet order={selected} restaurantId={restaurantId} restaurantName={restaurantName} onClose={() => setSelected(null)} tax={tax} scope={scope} start={start} end={end} settings={settings} />
       <Table>
         <TableHeader>
           <TableRow>
@@ -995,7 +994,7 @@ export default function ChataigneDeliveryGain() {
                                     <div className="mb-2 text-xs font-medium text-muted-foreground">
                                       Détail des {int(r.orders)} commande{r.orders > 1 ? "s" : ""} de {r.restaurant_name} — cliquez sur une commande pour voir ce que le client a commandé
                                     </div>
-                                    <OrdersDetail restaurantId={r.restaurant_id} restaurantName={r.restaurant_name} start={start} end={end} cols={cols} scope={scope} tax={tax} />
+                                    <OrdersDetail restaurantId={r.restaurant_id} restaurantName={r.restaurant_name} start={start} end={end} cols={cols} scope={scope} tax={tax} settings={settings} />
                                   </TableCell>
                                 </TableRow>
                               )}
