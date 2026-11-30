@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { addDays, format, subDays } from "date-fns";
+import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import * as XLSX from "xlsx";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Equal, FileSpreadsheet, Minus, Plus, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, FileSpreadsheet, Search } from "lucide-react";
 
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ChannelNavShell } from "@/components/overview/ChannelNavShell";
@@ -39,28 +39,43 @@ const int = (v: number) => new Intl.NumberFormat("fr-FR").format(Math.round(v ||
 const tone = (v: number | null | undefined) =>
   v == null ? "text-muted-foreground" : v < 0 ? "text-destructive" : "text-success";
 
-function Chip({ label, value, highlight, sub, tip }: { label: string; value: string; highlight?: "good" | "bad"; sub?: string; tip: string }) {
+/** Un terme du calcul, écrit en ligne : montant en gras, intitulé souligné en pointillé, explication au survol. */
+function Term({ value, label, tip }: { value: string; label: string; tip: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-    <div
-      tabIndex={0}
-      className={cn(
-        "cursor-help rounded-lg border px-4 py-3",
-        highlight === "good" && "border-success/30 bg-success/10",
-        highlight === "bad" && "border-destructive/30 bg-destructive/10",
-        !highlight && "bg-card",
-      )}
-    >
-      <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div className={cn("mt-1 text-2xl font-bold tabular-nums", highlight === "good" && "text-success", highlight === "bad" && "text-destructive")}>
-        {value}
-      </div>
-      {sub && <div className="mt-0.5 text-xs text-muted-foreground">{sub}</div>}
-    </div>
+        <span tabIndex={0} className="cursor-help whitespace-nowrap">
+          <span className="font-semibold tabular-nums text-foreground">{value}</span>{" "}
+          <span className="underline decoration-dotted decoration-muted-foreground/50 underline-offset-4">{label}</span>
+        </span>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-xs text-left text-xs font-normal">{tip}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** Une question, sa réponse par commande, le calcul sur une ligne, puis le total de la période. */
+function Question({ title, value, verdict, tip, children, period }: { title: string; value: number | null; verdict: string; tip: string; children: React.ReactNode; period: React.ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "rounded-lg border p-4",
+        value == null ? "bg-card" : value >= 0 ? "border-success/30 bg-success/10" : "border-destructive/30 bg-destructive/10",
+      )}
+    >
+      <div className="text-sm font-medium">{title}</div>
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span tabIndex={0} className={cn("cursor-help text-2xl font-bold tabular-nums", value != null && tone(value))}>{eur(value, true)}</span>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" className="max-w-xs text-left text-xs font-normal">{tip}</TooltipContent>
+        </Tooltip>
+        <span className="text-sm text-muted-foreground">{value == null ? verdict : <>par commande · {verdict}</>}</span>
+      </div>
+      <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-sm text-muted-foreground">{children}</div>
+      <div className="mt-2 border-t border-border/60 pt-2 text-xs text-muted-foreground">{period}</div>
+    </div>
   );
 }
 
@@ -174,19 +189,26 @@ async function fetchOrderRows(restaurantId: string, start: string, end: string, 
   return (data ?? []).map(toOrderRow);
 }
 
-/** Panneau latéral : la commande telle que le client l'a passée, puis le calcul du gain. */
-function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, tax: pageTax, scope }: { order: OrderRow | null; restaurantId: string; restaurantName: string; onClose: () => void; tax: TaxMode; scope: GainScope }) {
+/** Colonnes du comparatif du panneau : article, prix livraison, prix emporté, écart (l'écart est masqué sur petit écran). */
+const GRID = "grid grid-cols-[minmax(0,1fr)_4.75rem_4.75rem] items-baseline gap-x-3 sm:grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_4.75rem]";
+
+/** D'où vient le prix emporté d'un article (affiché au survol). */
+const SOURCE_TIP: Record<string, string> = {
+  resto: "Prix payé pour cet article sur les commandes à emporter de ce restaurant.",
+  version: "Prix payé à emporter dans les restaurants qui ont la même grille de prix (cet article n'a pas été vendu à emporter ici sur la période).",
+  grid: "Prix de la grille en restaurant (cet article n'a pas été vendu à emporter sur la période).",
+};
+
+/** Panneau latéral : la commande du client, article par article, en livraison et à emporter, puis le calcul du gain. */
+function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, tax: pageTax, scope, start, end }: { order: OrderRow | null; restaurantId: string; restaurantName: string; onClose: () => void; tax: TaxMode; scope: GainScope; start: string; end: string }) {
   // Onglet propre au panneau : on compare hors taxe et TTC sans changer la vue de la page.
   const [tax, setTax] = useState<TaxMode>(pageTax);
   useEffect(() => setTax(pageTax), [pageTax, pageOrder?.order_id]);
-  const day = pageOrder ? new Date(pageOrder.order_datetime) : null;
-  const { data: other, isLoading: otherLoading, error: otherError } = useQuery<OrderRow | null, Error>({
-    queryKey: ["chataigne-gain-order-other-tax", pageOrder?.order_id, tax, scope],
-    queryFn: async () => {
-      // un jour de marge de chaque côté : la date de la commande est lue en heure de Paris côté base
-      const rows = await fetchOrderRows(restaurantId, format(subDays(day!, 1), "yyyy-MM-dd"), format(addDays(day!, 1), "yyyy-MM-dd"), scope, tax);
-      return rows.find((r) => r.order_id === pageOrder!.order_id) ?? null;
-    },
+  // Même période que la page : le prix emporté de référence dépend de la période, les deux vues doivent donc la partager.
+  const { data: other, isLoading: otherLoading, error: otherError } = useQuery<OrderRow[], Error, OrderRow | null>({
+    queryKey: ["chataigne-delivery-gain-orders", restaurantId, start, end, scope, tax],
+    queryFn: () => fetchOrderRows(restaurantId, start, end, scope, tax),
+    select: (rows) => rows.find((r) => r.order_id === pageOrder?.order_id) ?? null,
     enabled: !!pageOrder && tax !== pageTax,
   });
   const order = tax === pageTax ? pageOrder : other ?? null;
@@ -214,6 +236,22 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
     enabled: !!pageOrder,
   });
   const { data: items, isLoading: itemsLoading } = useChataigneOrderItems(head?.chataigneOrderId ?? null);
+  // Prix emporté de chaque article, trouvé comme dans le calcul du markup (même période que la page). Montants TTC.
+  const { data: takeaway, isLoading: takeawayLoading, error: takeawayError } = useQuery<{ prices: Map<string, { price: number | null; source: string | null }>; serviceFee: number | null }, Error>({
+    queryKey: ["chataigne-gain-order-takeaway-prices", pageOrder?.order_id, start, end],
+    queryFn: async () => {
+      const { data, error } = await rpc("get_chataigne_delivery_gain_order_items", { p_order_id: pageOrder!.order_id, p_start: start, p_end: end });
+      if (error) throw error;
+      const prices = new Map<string, { price: number | null; source: string | null }>();
+      let serviceFee: number | null = null;
+      for (const r of data ?? []) {
+        prices.set(String(r.item_row_id), { price: num(r.takeaway_unit_price), source: r.price_source == null ? null : String(r.price_source) });
+        serviceFee ??= num(r.takeaway_service_fee);
+      }
+      return { prices, serviceFee };
+    },
+    enabled: !!pageOrder,
+  });
 
   const tree = useMemo(() => {
     const list = items ?? [];
@@ -230,25 +268,56 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
     return { roots: list.filter((it) => it.depth === 0), children, owner };
   }, [items]);
   const itemsTotal = (items ?? []).reduce((sum, it) => sum + it.quantity * it.unit_price_amount, 0);
+  // Mêmes articles au prix emporté. Comme dans le calcul : un article sans prix emporté connu est compté à son prix livraison (markup 0 €).
+  const takeawayItemsTotal = takeaway ? (items ?? []).reduce((sum, it) => sum + it.quantity * (takeaway.prices.get(it.id)?.price ?? it.unit_price_amount), 0) : null;
+  const unknownTakeaway = takeaway ? (items ?? []).some((it) => it.unit_price_amount > 0 && takeaway.prices.get(it.id)?.price == null) : false;
+  const discount = head?.discount ?? 0;
+  const deliveredTotal = head?.paid == null ? null : head.paid + discount; // total livraison hors offre
+  const takeawayTotal = takeawayItemsTotal == null || takeaway?.serviceFee == null ? null : takeawayItemsTotal + takeaway.serviceFee;
 
-  const renderItem = (it: ChataigneOrderItemRow, level: number): React.ReactNode => (
-    <Fragment key={it.id}>
-      <div className={cn("flex items-baseline justify-between gap-4 py-1", level === 0 ? "text-sm font-medium" : "text-sm text-muted-foreground")} style={{ paddingLeft: level * 16 }}>
-        <span>
-          {it.quantity > 1 || level === 0 ? `${it.quantity} × ` : ""}
-          {it.item_name ?? "Article"}
-        </span>
-        <span className="whitespace-nowrap tabular-nums">
-          {it.unit_price_amount > 0 ? `${level > 0 ? "+ " : ""}${eur(it.quantity * it.unit_price_amount)}` : ""}
-        </span>
-      </div>
-      {(it.item_id && tree.owner.get(it.item_id) === it.id ? tree.children.get(it.item_id) ?? [] : []).map((c) => renderItem(c, level + 1))}
-    </Fragment>
+  const wait = takeawayLoading ? "…" : "—";
+  const gapCell = (delivered: number | null | undefined, away: number | null | undefined) => {
+    const g = delivered == null || away == null ? null : Math.round((delivered - away) * 100) / 100;
+    return <span className={cn("hidden text-right tabular-nums sm:block", g == null || g === 0 ? "text-muted-foreground" : tone(g))}>{g == null ? "" : eur(g, true)}</span>;
+  };
+
+  const renderItem = (it: ChataigneOrderItemRow, level: number): React.ReactNode => {
+    const paid = it.unit_price_amount > 0;
+    const ref = takeaway?.prices.get(it.id);
+    const away = paid && ref?.price != null ? it.quantity * ref.price : null;
+    return (
+      <Fragment key={it.id}>
+        <div className={cn(GRID, "py-1", level === 0 ? "text-sm font-medium" : "text-sm text-muted-foreground")}>
+          <span style={{ paddingLeft: level * 16 }}>
+            {it.quantity > 1 || level === 0 ? `${it.quantity} × ` : ""}
+            {it.item_name ?? "Article"}
+          </span>
+          <span className="whitespace-nowrap text-right tabular-nums">{paid ? eur(it.quantity * it.unit_price_amount) : ""}</span>
+          <span
+            className={cn("whitespace-nowrap text-right tabular-nums", paid && away == null && "text-xs font-normal text-muted-foreground")}
+            title={!paid ? undefined : away != null ? SOURCE_TIP[ref?.source ?? ""] : takeaway ? "Prix emporté inconnu pour cet article : son markup est compté pour 0 €." : undefined}
+          >
+            {!paid ? "" : away != null ? eur(away) : takeaway ? "inconnu" : wait}
+          </span>
+          {gapCell(paid ? it.quantity * it.unit_price_amount : null, away)}
+        </div>
+        {(it.item_id && tree.owner.get(it.item_id) === it.id ? tree.children.get(it.item_id) ?? [] : []).map((c) => renderItem(c, level + 1))}
+      </Fragment>
+    );
+  };
+  /** Ligne de total du comparatif : intitulé, montant livraison, montant emporté, écart. */
+  const cmpLine = (label: string, delivered: number | null | undefined, away: number | null | undefined, opts: { strong?: boolean; awayText?: string; noGap?: boolean } = {}) => (
+    <div className={cn(GRID, "py-1 text-sm", opts.strong && "font-semibold")}>
+      <span className={cn(!opts.strong && "text-muted-foreground")}>{label}</span>
+      <span className="whitespace-nowrap text-right tabular-nums">{eur(delivered ?? null)}</span>
+      <span className={cn("whitespace-nowrap text-right tabular-nums", opts.awayText != null && "font-normal text-muted-foreground")}>{opts.awayText ?? (away == null ? wait : eur(away))}</span>
+      {opts.noGap ? <span className="hidden sm:block" /> : gapCell(delivered, opts.awayText != null ? 0 : away)}
+    </div>
   );
 
   return (
     <Sheet open={!!pageOrder} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">
+      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-2xl">
         {pageOrder && (
           <>
             <SheetHeader className="text-left">
@@ -260,32 +329,48 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
 
             <div className="mt-6 space-y-6">
               <section>
-                <h3 className="mb-2 text-sm font-semibold">Ce que le client a commandé</h3>
+                <h3 className="text-sm font-semibold">La commande, en livraison et à emporter</h3>
+                <p className="mb-2 text-xs text-muted-foreground">
+                  Prix TTC, comme sur le ticket du client. La colonne « Emporté » donne le prix du même article quand le client vient le chercher.
+                </p>
                 {headLoading || itemsLoading ? (
                   <Skeleton className="h-32 w-full" />
                 ) : tree.roots.length === 0 ? (
                   <p className="text-sm text-muted-foreground">Le détail des articles n'est pas disponible pour cette commande.</p>
                 ) : (
-                  <div className="divide-y rounded-md border px-3 py-1">
-                    {tree.roots.map((it) => (
-                      <div key={it.id} className="py-1.5">{renderItem(it, 0)}</div>
-                    ))}
+                  <div className="rounded-md border px-3 py-1">
+                    <div className={cn(GRID, "border-b py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground")}>
+                      <span>Article</span>
+                      <span className="text-right">Livraison</span>
+                      <span className="text-right">Emporté</span>
+                      <span className="hidden text-right sm:block">Écart</span>
+                    </div>
+                    <div className="divide-y">
+                      {tree.roots.map((it) => (
+                        <div key={it.id} className="py-1.5">{renderItem(it, 0)}</div>
+                      ))}
+                    </div>
                   </div>
                 )}
-                <div className="mt-3">
-                  <Line label="Articles" value={eur(itemsTotal)} />
-                  <Line label="Frais de livraison" value={eur(head?.delivery ?? null)} />
-                  <Line label="Frais de service" value={eur(head?.service ?? null)} />
+                {takeawayError && <p className="mt-2 text-xs text-destructive">Les prix à emporter n'ont pas pu être chargés : {takeawayError.message}</p>}
+                <div className="mt-3 px-3">
+                  {cmpLine("Articles", itemsTotal, takeawayItemsTotal)}
+                  {cmpLine("Frais de livraison", head?.delivery ?? null, 0, { awayText: "aucun" })}
+                  {cmpLine("Frais de service", head?.service ?? null, takeaway?.serviceFee)}
                   <div className="mt-1 border-t pt-1">
-                    {(head?.discount ?? 0) > 0 && (
+                    {cmpLine(discount > 0 ? "Total hors offre" : "Total payé par le client (TTC)", deliveredTotal, takeawayTotal, { strong: discount === 0 })}
+                    {discount > 0 && (
                       <>
-                        <Line label="Total hors offre" value={eur((head?.paid ?? 0) + (head?.discount ?? 0))} />
-                        <Line label={`Offre${pageOrder.offer_label ? ` « ${pageOrder.offer_label} »` : ""}`} value={eur(-(head?.discount ?? 0))} />
+                        {cmpLine(`Offre${pageOrder.offer_label ? ` « ${pageOrder.offer_label} »` : ""}`, -discount, null, { awayText: "", noGap: true })}
+                        {cmpLine("Total payé par le client (TTC)", head?.paid ?? null, null, { strong: true, awayText: "", noGap: true })}
                       </>
                     )}
-                    <Line label="Total payé par le client (TTC)" value={eur(head?.paid ?? null)} strong />
                   </div>
-                  <p className="pt-1 text-xs text-muted-foreground">Ticket du client : prix TTC.</p>
+                  <p className="pt-1 text-xs text-muted-foreground">
+                    L'écart sur les articles est le markup. Passez la souris sur un prix emporté pour voir d'où il vient.
+                    {unknownTakeaway && " Un article sans prix emporté connu est compté au même prix des deux côtés (markup 0 €)."}
+                    {discount > 0 && " La comparaison se fait hors offre : la remise est suivie à part."}
+                  </p>
                 </div>
               </section>
 
@@ -441,7 +526,7 @@ function OrdersDetail({ restaurantId, restaurantName, start, end, cols, scope, t
 
   return (
     <div className="overflow-x-auto rounded-md border bg-background">
-      <OrderSheet order={selected} restaurantId={restaurantId} restaurantName={restaurantName} onClose={() => setSelected(null)} tax={tax} scope={scope} />
+      <OrderSheet order={selected} restaurantId={restaurantId} restaurantName={restaurantName} onClose={() => setSelected(null)} tax={tax} scope={scope} start={start} end={end} />
       <Table>
         <TableHeader>
           <TableRow>
@@ -788,104 +873,56 @@ export default function ChataigneDeliveryGain() {
             </Card>
           ) : (
             <>
-              {/* ---------------- Par commande, en moyenne ---------------- */}
-              <section className="space-y-3">
-                <h2 className="text-lg font-semibold">Par commande, en moyenne</h2>
-                <div className="text-sm font-medium text-muted-foreground">1. Le client paie-t-il la course ?</div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Chip label="Markup" value={eur(totals.markupPerOrder)} tip={"Ce que le restaurant encaisse en plus sur les articles parce que la commande est livrée : le prix livraison est plus élevé que le prix emporté." + vs("items")} />
-                  <Plus className="h-4 w-4 text-muted-foreground" aria-label="plus" />
-                  <Chip label="Frais de livraison client" value={eur(totals.feesPerOrder)} tip={"Frais de livraison payés par le client, en moyenne par commande." + vs("fees")} />
-                  <Minus className="h-4 w-4 text-muted-foreground" aria-label="moins" />
-                  <Chip label="Facturé par Uber Direct" value={eur(totals.uberPerOrder)} tip={"Ce qu'Uber Direct facture au restaurant pour la course, en moyenne. Montant lu chez Uber Direct, jamais saisi à la main." + vs("uber")} />
-                  <Equal className="h-4 w-4 text-muted-foreground" aria-label="égale" />
-                  <Chip
-                    label="Gain livraison"
-                    value={eur(totals.gainPerOrder, true)}
-                    sub={totals.gainPerOrder == null ? undefined : totals.gainPerOrder >= 0 ? "oui, la course est couverte" : "non, il manque ce montant"}
-                    tip={"Markup + frais de livraison payés par le client − course Uber Direct. Négatif : le restaurant paie une partie de la course de sa poche." + vs("mix")}
-                    highlight={totals.gainPerOrder == null ? undefined : totals.gainPerOrder >= 0 ? "good" : "bad"}
-                  />
-                </div>
+              {/* ---------------- Les deux questions, par commande puis sur la période ---------------- */}
+              <section className={cn("grid gap-3", hasFees && "lg:grid-cols-2")}>
+                <Question
+                  title="1. Le client paie-t-il la course ?"
+                  value={hasUber ? totals.gainPerOrder : null}
+                  verdict={
+                    !hasUber
+                      ? "non calculable : les courses Uber Direct de cette enseigne ne sont pas encore reliées à Mijotek. Aucun prix n'est supposé."
+                      : (totals.gainPerOrder ?? 0) >= 0 ? "oui, la course est couverte" : "non, il manque ce montant"
+                  }
+                  tip={"Gain livraison = markup + frais de livraison payés par le client − course Uber Direct. Négatif : le restaurant paie une partie de la course de sa poche." + vs("mix")}
+                  period={
+                    hasUber ? (
+                      <>
+                        Sur la période : <span className={cn("font-semibold tabular-nums", tone(totals.gain))}>{eur(totals.gain, true)}</span> sur {int(totals.pricedOrders)} commandes
+                        {" · "}{totals.lossOrders === 0 ? "aucune à perte" : `${int(totals.lossOrders)} à perte`}
+                        {totals.ordersWithoutUber > 0 && <> · {int(totals.ordersWithoutUber)} sans course Uber Direct retrouvée, non comptée{totals.ordersWithoutUber > 1 ? "s" : ""}</>}
+                      </>
+                    ) : (
+                      <>{int(totals.orders)} commandes livrées sur la période</>
+                    )
+                  }
+                >
+                  <Term value={eur(totals.markupPerOrder)} label="markup" tip={"Ce que le restaurant encaisse en plus sur les articles parce que la commande est livrée : le prix livraison est plus élevé que le prix emporté." + vs("items")} />
+                  <span>+</span>
+                  <Term value={eur(totals.feesPerOrder)} label="frais de livraison client" tip={"Frais de livraison payés par le client, en moyenne par commande." + vs("fees")} />
+                  <span>−</span>
+                  <Term value={eur(totals.uberPerOrder)} label="course Uber Direct" tip={"Ce qu'Uber Direct facture au restaurant pour la course, en moyenne. Montant lu chez Uber Direct, jamais saisi à la main." + vs("uber")} />
+                </Question>
                 {hasFees && (
-                  <>
-                    <div className="pt-2 text-sm font-medium text-muted-foreground">2. La livraison rapporte-t-elle plus que la même commande à emporter ?</div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Chip
-                        label="Gain livraison"
-                        value={eur(totals.gainPerOrder, true)}
-                        tip="Le résultat de la première ligne : ce qu'il reste (ou ce qu'il manque) une fois la course payée."
-                      />
-                      <Plus className="h-4 w-4 text-muted-foreground" aria-label="plus" />
-                      <Chip
-                        label="Frais de service en plus"
-                        value={eur(perOrder(totals.serviceExtra, totals.pricedOrders))}
-                        tip={"Un client livré paie un frais de service plus élevé qu'un client qui vient chercher sa commande. La différence reste au restaurant. Les deux montants sont lus dans les commandes." + vs("fees")}
-                      />
-                      <Minus className="h-4 w-4 text-muted-foreground" aria-label="moins" />
-                      <Chip
-                        label="Paiement en plus (estimé)"
-                        value={eur(perOrder(totals.stripeExtra, totals.pricedOrders))}
-                        tip={"Le client livré paie un total plus élevé, donc le paiement par carte coûte un peu plus cher au restaurant. Estimation : pourcentage réglé dans Mijotek." + vs("pay")}
-                      />
-                      <Equal className="h-4 w-4 text-muted-foreground" aria-label="égale" />
-                      <Chip
-                        label="Écart vs emporté"
-                        value={eur(totals.takeawayGapPerOrder, true)}
-                        sub={(totals.takeawayGapPerOrder ?? 0) >= 0 ? "oui, la livraison laisse plus" : "non, la livraison laisse moins"}
-                        tip={"Ce qu'une commande livrée laisse au restaurant en plus (ou en moins) que la même commande à emporter : gain livraison + frais de service en plus − paiement en plus. Le frais Châtaigne est le même dans les deux cas, il n'entre pas dans la comparaison." + vs("mix")}
-                        highlight={(totals.takeawayGapPerOrder ?? 0) >= 0 ? "good" : "bad"}
-                      />
-                    </div>
-                  </>
+                  <Question
+                    title="2. La livraison rapporte-t-elle plus que la même commande à emporter ?"
+                    value={totals.takeawayGapPerOrder}
+                    verdict={(totals.takeawayGapPerOrder ?? 0) >= 0 ? "oui, la livraison laisse plus" : "non, la livraison laisse moins"}
+                    tip={"Écart vs emporté = gain livraison + frais de service en plus − paiement en plus. C'est ce qu'une commande livrée laisse au restaurant en plus (ou en moins) que la même commande à emporter. Le frais Châtaigne est le même dans les deux cas, il n'entre pas dans la comparaison." + vs("mix")}
+                    period={
+                      <>
+                        Sur la période : <span className={cn("font-semibold tabular-nums", tone(totals.takeawayGap))}>{eur(totals.takeawayGap, true)}</span>
+                        {" · "}dont {eur(totals.serviceExtra)} de frais de service en plus et {eur(totals.stripeExtra)} de paiement en plus (estimé)
+                      </>
+                    }
+                  >
+                    <Term value={eur(totals.gainPerOrder, true)} label="gain livraison" tip="Le résultat de la question 1 : ce qu'il reste (ou ce qu'il manque) une fois la course payée." />
+                    <span>+</span>
+                    <Term value={eur(perOrder(totals.serviceExtra, totals.pricedOrders))} label="frais de service en plus" tip={"Un client livré paie un frais de service plus élevé qu'un client qui vient chercher sa commande. La différence reste au restaurant. Les deux montants sont lus dans les commandes." + vs("fees")} />
+                    <span>−</span>
+                    <Term value={eur(perOrder(totals.stripeExtra, totals.pricedOrders))} label="paiement en plus (estimé)" tip={"Le client livré paie un total plus élevé, donc le paiement par carte coûte un peu plus cher au restaurant. Estimation : pourcentage réglé dans Mijotek." + vs("pay")} />
+                  </Question>
                 )}
               </section>
-
-              {/* ---------------- Résultat sur la période ---------------- */}
-              {hasUber ? (
-                <Card className={cn((totals.gain ?? 0) < 0 ? "border-destructive/30 bg-destructive/10" : "border-success/30 bg-success/10")}>
-                  <CardContent className="space-y-2 p-5">
-                    <div className="text-sm text-muted-foreground">Gain livraison sur la période</div>
-                    <div className={cn("text-3xl font-bold tabular-nums", tone(totals.gain))}>{eur(totals.gain, true)}</div>
-                    <p className="text-sm text-muted-foreground">
-                      {(totals.gain ?? 0) >= 0 ? "gagnés" : "perdus"} sur {int(totals.pricedOrders)} commandes, soit {eur(totals.gainPerOrder, true)} par commande.{" "}
-                      {(totals.gainPerOrder ?? 0) < 0
-                        ? "Le markup et les frais de livraison ne couvrent pas la course."
-                        : "Le markup et les frais de livraison couvrent la course."}{" "}
-                      {totals.lossOrders === 0
-                        ? "Aucune commande n'est à perte."
-                        : `${int(totals.lossOrders)} commande${totals.lossOrders > 1 ? "s sont" : " est"} à perte.`}
-                    </p>
-                    {hasFees && (
-                      <p className="text-sm">
-                        <span className="text-muted-foreground">
-                          Comparé à l'emporté, le client livré paie aussi {eur(totals.serviceExtra)} de frais de service en plus, et le paiement coûte {eur(totals.stripeExtra)} de plus (estimé).
-                          Écart vs emporté :{" "}
-                        </span>
-                        <span className={cn("font-semibold tabular-nums", tone(totals.takeawayGap))}>{eur(totals.takeawayGap, true)}</span>
-                        <span className="text-muted-foreground">
-                          , soit {eur(totals.takeawayGapPerOrder, true)} par commande : une commande livrée laisse {(totals.takeawayGap ?? 0) >= 0 ? "plus" : "moins"} au restaurant que la même à emporter.
-                        </span>
-                      </p>
-                    )}
-                    {totals.ordersWithoutUber > 0 && (
-                      <p className="text-xs text-muted-foreground">
-                        {int(totals.ordersWithoutUber)} commande{totals.ordersWithoutUber > 1 ? "s" : ""} sans course Uber Direct retrouvée : non comptée{totals.ordersWithoutUber > 1 ? "s" : ""}.
-                      </p>
-                    )}
-                  </CardContent>
-                </Card>
-              ) : (
-                <Card>
-                  <CardContent className="space-y-2 p-5">
-                    <div className="text-sm font-medium">Gain non calculable pour cette enseigne</div>
-                    <p className="text-sm text-muted-foreground">
-                      Les courses Uber Direct de cette enseigne ne sont pas encore reliées à Mijotek : on connaît le markup et les frais payés par le client,
-                      pas ce qu'Uber Direct facture. Aucun prix n'est supposé.
-                    </p>
-                  </CardContent>
-                </Card>
-              )}
 
               {/* ---------------- Par restaurant ---------------- */}
               <section className="space-y-3">
