@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { requireAccess } from '../_shared/requireCaller.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -22,6 +23,11 @@ Deno.serve(async (req) => {
     );
 
     const { restaurantId, menuConfiguration }: MenuUploadRequest = await req.json();
+
+    // Envoyer un menu sur Uber : réservé à un membre qui a le droit sur l'enseigne de ce restaurant
+    // (ou à la fonction serveur qui relaie la demande d'Uber, avec la clé de service).
+    const access = await requireAccess(req, { restaurantId });
+    if (access.refused) return access.refused;
 
     console.log('Uploading menu for restaurant:', restaurantId);
 

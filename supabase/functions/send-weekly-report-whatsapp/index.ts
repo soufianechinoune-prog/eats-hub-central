@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { requireSuperAdmin } from '../_shared/requireCaller.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,6 +14,11 @@ const fmtInt = (n: number) => new Intl.NumberFormat('fr-FR').format(Math.round(n
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
+
+  // Envoi à tous les destinataires d'une enseigne : réservé à la tâche planifiée (clé de service)
+  // ou à un super administrateur.
+  const refused = await requireSuperAdmin(req)
+  if (refused) return refused
 
   if (Deno.env.get('WHATSAPP_OUTBOUND_DISABLED') === 'true') {
     console.log('[kill-switch] Outbound WhatsApp disabled, skipping send-weekly-report-whatsapp')

@@ -1,8 +1,14 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { requireSuperAdmin } from '../_shared/requireCaller.ts'
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors'
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
+
+  // Envoi à tous les destinataires d'une enseigne : réservé à la tâche planifiée (clé de service)
+  // ou à un super administrateur.
+  const refused = await requireSuperAdmin(req)
+  if (refused) return refused
 
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!

@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { requireAccess } from '../_shared/requireCaller.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -23,6 +24,10 @@ Deno.serve(async (req) => {
     );
 
     const { restaurantId, itemId, updateConfiguration }: ItemUpdateRequest = await req.json();
+
+    // Modifier un article sur Uber : réservé à un membre qui a le droit sur l'enseigne de ce restaurant.
+    const access = await requireAccess(req, { restaurantId });
+    if (access.refused) return access.refused;
 
     console.log('Updating item:', itemId, 'for restaurant:', restaurantId);
 

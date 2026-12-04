@@ -3,6 +3,7 @@ import { renderAsync } from 'npm:@react-email/components@0.0.22'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors'
 import { TEMPLATES } from '../_shared/transactional-email-templates/registry.ts'
+import { requireSuperAdmin } from '../_shared/requireCaller.ts'
 
 // Configuration baked in at scaffold time — do NOT change these manually.
 // To update, re-run the email domain setup flow.
@@ -25,9 +26,9 @@ function generateToken(): string {
     .join('')
 }
 
-// Auth note: this function uses verify_jwt = true in config.toml, so Supabase's
-// gateway validates the caller's JWT (anon or service_role) before the request
-// reaches this code. No in-function auth check is needed.
+// Qui peut envoyer un e-mail : la passerelle (verify_jwt = true) accepte aussi la clé publique du site,
+// donc n'importe qui. On vérifie ici que l'appel vient d'une autre fonction serveur (clé de service)
+// ou d'un super administrateur. Sinon : refus, aucun e-mail ne part.
 
 Deno.serve(async (req) => {
   // Handle CORS preflight
@@ -48,6 +49,9 @@ Deno.serve(async (req) => {
       }
     )
   }
+
+  const refused = await requireSuperAdmin(req)
+  if (refused) return refused
 
   // Parse request body
   let templateName: string

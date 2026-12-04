@@ -1805,9 +1805,36 @@ RÈGLES:
 - Sujets restaurant uniquement`;
 }
 
+/**
+ * Cette adresse est appelée par UltraMsg, sans session : elle ne peut pas passer par requireCaller.
+ * Protection : un mot de passe partagé, `ULTRAMSG_WEBHOOK_SECRET`, que l'on ajoute à la fin de l'adresse
+ * donnée à UltraMsg (`...?key=<le mot de passe>`). Tant que le secret n'est pas configuré, rien ne change
+ * (sinon les réponses WhatsApp s'arrêteraient) : on le signale seulement dans le journal.
+ */
+function webhookSecretOk(req: Request): boolean {
+  const expected = Deno.env.get('ULTRAMSG_WEBHOOK_SECRET');
+  if (!expected) {
+    console.warn('[ultramsg-webhook] ULTRAMSG_WEBHOOK_SECRET absent : appels acceptés sans vérification');
+    return true;
+  }
+  const given = new URL(req.url).searchParams.get('key') ?? req.headers.get('x-webhook-secret') ?? '';
+  const a = new TextEncoder().encode(given);
+  const b = new TextEncoder().encode(expected);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < b.length; i++) diff |= b[i] ^ (a[i % (a.length || 1)] ?? 0);
+  return diff === 0;
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
+  }
+
+  if (!webhookSecretOk(req)) {
+    return new Response(JSON.stringify({ error: 'Non autorisé' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
   }
 
   try {

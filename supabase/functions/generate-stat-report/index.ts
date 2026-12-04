@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { requireAccess } from "../_shared/requireCaller.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -44,6 +45,10 @@ serve(async (req) => {
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
     const { restaurant_id, start_date, end_date, template_type, detail_level }: StatReportRequest = await req.json();
+
+    // Rapport (données privées + IA payante) : réservé à un membre qui a le droit sur l'enseigne de ce restaurant.
+    const access = await requireAccess(req, { restaurantId: restaurant_id });
+    if (access.refused) return access.refused;
 
     console.log(`Generating ${template_type} (${detail_level}) report for restaurant ${restaurant_id}`);
 
