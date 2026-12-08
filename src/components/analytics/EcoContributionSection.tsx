@@ -343,6 +343,14 @@ export function EcoContributionSection({
       yearLabel,
       detailLines,
       repByRestaurant: repChecked ? repByRestaurant : undefined,
+      datesByRestaurant: new Map(exportRestaurants.map(r => {
+        const decl = ecoDecl.byRestaurant.get(r.restaurant_id);
+        return [r.restaurant_id, {
+          citeoSignedDate: citeoByRestaurant.get(r.restaurant_id)?.contract_signed_date ?? null,
+          uberDeclaredAt: decl?.declared_at ?? null,
+          uberDeclaredBy: decl?.declared_by_name ?? null,
+        }];
+      })),
     };
     if (type === "pdf") exportPDF(params);
     else exportExcel(params);

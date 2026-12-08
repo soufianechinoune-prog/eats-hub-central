@@ -46,6 +46,13 @@ interface RepInfo {
   entries: RepEntry[];
 }
 
+/** Dates affichées à l'écran : signature du contrat CITEO et déclaration à Uber (formulaire envoyé). */
+export interface EcoExportDates {
+  citeoSignedDate?: string | null;
+  uberDeclaredAt?: string | null;
+  uberDeclaredBy?: string | null;
+}
+
 interface ExportParams {
   restaurants: EcoRestaurantRow[];
   monthlyData: MonthlyRow[];
@@ -53,14 +60,28 @@ interface ExportParams {
   yearLabel: string;
   detailLines?: DetailLine[];
   repByRestaurant?: Map<string, RepInfo>;
+  datesByRestaurant?: Map<string, EcoExportDates>;
 }
 
 const MONTHS = ["Jan", "Fév", "Mar", "Avr", "Mai", "Juin", "Juil", "Août", "Sep", "Oct", "Nov", "Déc"];
-const fmt = (v: number) => v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+// Les espaces insécables fines de fr-FR ne sont pas dans la police du PDF (elles sortaient en « 1 /069,80 € »).
+const fmt = (v: number) => v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/[\u202f\u00a0]/g, " ") + " €";
 const fmtDate = (d: string | null) => d ? new Date(d).toLocaleDateString("fr-FR") : "";
+/** Date seule au format JJ/MM/AAAA, heure de Paris (une date « AAAA-MM-JJ » reste ce jour-là). */
+const fmtDay = (d?: string | null) => {
+  if (!d) return "";
+  const date = new Date(d.length === 10 ? `${d}T12:00:00` : d);
+  return new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
+};
+/** Date et heure « JJ/MM/AAAA HH:MM », heure de Paris. */
+const fmtDayTime = (d?: string | null) => {
+  if (!d) return "";
+  const time = new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit" }).format(new Date(d));
+  return `${fmtDay(d)} ${time}`;
+};
 
 export function useEcoContributionExport() {
-  const exportExcel = useCallback(({ restaurants, monthlyData, totals, yearLabel, detailLines, repByRestaurant }: ExportParams) => {
+  const exportExcel = useCallback(({ restaurants, monthlyData, totals, yearLabel, detailLines, repByRestaurant, datesByRestaurant }: ExportParams) => {
     const wb = XLSX.utils.book_new();
 
     // Build REP info lookup
@@ -97,6 +118,10 @@ export function useEcoContributionExport() {
         base["Éco-organismes"] = rep.orgs;
         base["Détail filières"] = rep.details;
       }
+      const dates = datesByRestaurant?.get(r.restaurant_id);
+      base["Contrat CITEO signé le"] = fmtDay(dates?.citeoSignedDate);
+      base["Déclaré à Uber le"] = fmtDayTime(dates?.uberDeclaredAt);
+      base["Déclaré par"] = dates?.uberDeclaredAt ? (dates.uberDeclaredBy ?? "") : "";
       return base;
     });
     restoRows.push({
@@ -106,11 +131,17 @@ export function useEcoContributionExport() {
       "Solde net (€)": totals.net,
       Lignes: totals.lineCount,
       ...(hasRep ? { "Statut REP": "", "IDU": "", "Éco-organismes": "", "Détail filières": "" } : {}),
+      "Contrat CITEO signé le": "",
+      "Déclaré à Uber le": "",
+      "Déclaré par": "",
     });
     const ws1 = XLSX.utils.json_to_sheet(restoRows);
-    ws1["!cols"] = hasRep
-      ? [{ wch: 40 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 10 }, { wch: 14 }, { wch: 30 }, { wch: 25 }, { wch: 60 }]
-      : [{ wch: 40 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 10 }];
+    ws1["!cols"] = [
+      ...(hasRep
+        ? [{ wch: 40 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 10 }, { wch: 14 }, { wch: 30 }, { wch: 25 }, { wch: 60 }]
+        : [{ wch: 40 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 10 }]),
+      { wch: 22 }, { wch: 20 }, { wch: 16 },
+    ];
     XLSX.utils.book_append_sheet(wb, ws1, "Par restaurant");
 
     // Sheet 2: Évolution mensuelle
@@ -153,7 +184,7 @@ export function useEcoContributionExport() {
     XLSX.writeFile(wb, `eco-contribution_${yearLabel}_${new Date().toISOString().slice(0, 10)}.xlsx`);
   }, []);
 
-  const exportPDF = useCallback(({ restaurants, monthlyData, totals, yearLabel, repByRestaurant }: ExportParams) => {
+  const exportPDF = useCallback(({ restaurants, monthlyData, totals, yearLabel, repByRestaurant, datesByRestaurant }: ExportParams) => {
     const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
     const hasRep = repByRestaurant && repByRestaurant.size > 0;
     const pageW = doc.internal.pageSize.getWidth();
@@ -197,12 +228,13 @@ export function useEcoContributionExport() {
 
     // Table — adapt columns based on whether REP data is available
     y = 56;
+    // Les deux dernières colonnes : signature du contrat CITEO et déclaration à Uber.
     const colWidths = hasRep
-      ? [55, 22, 22, 22, 14, 50, 65] // Restaurant, Remb, Prél, Solde, Lignes, IDU, Adhésions
-      : [70, 30, 30, 30, 22];
+      ? [52, 22, 22, 22, 12, 42, 51, 22, 22] // Restaurant, Remb, Prél, Solde, Lignes, IDU, Adhésions, CITEO signé, Déclaré Uber
+      : [70, 30, 30, 30, 22, 30, 30];
     const headers = hasRep
-      ? ["Restaurant", "Remb.", "Prél.", "Solde", "Lignes", "IDU", "Adhésions"]
-      : ["Restaurant", "Remb.", "Prél.", "Solde", "Lignes"];
+      ? ["Restaurant", "Remb.", "Prél.", "Solde", "Lignes", "IDU", "Adhésions", "CITEO signé le", "Déclaré Uber le"]
+      : ["Restaurant", "Remb.", "Prél.", "Solde", "Lignes", "CITEO signé le", "Déclaré Uber le"];
     const headerH = 7;
     const rowH = hasRep ? 8 : 6;
 
@@ -272,7 +304,7 @@ export function useEcoContributionExport() {
           .map(e => `${e.filiere}: ${e.idu}`)
           .join(" | ") || (rep?.status === "inscrit" ? "Adh. annuelle" : "—");
         const adhesions = rep?.entries
-          .map(e => `${e.filiere} (${e.start} → ${e.end ? fmtDate(e.end) : "en cours"})`)
+          .map(e => `${e.filiere} (${e.start} au ${e.end ? fmtDate(e.end) : "en cours"})`)
           .join(" | ") || "—";
 
         const truncate = (s: string, w: number) => {
@@ -285,8 +317,16 @@ export function useEcoContributionExport() {
         doc.text(truncate(idus, colWidths[5]), x, y + 4.2);
         x += colWidths[5];
         doc.text(truncate(adhesions, colWidths[6]), x, y + 4.2);
+        x += colWidths[6];
         doc.setFontSize(6.5);
       }
+
+      // Dates : signature du contrat CITEO, déclaration à Uber (tiret si absente, comme à l'écran)
+      const dates = datesByRestaurant?.get(r.restaurant_id);
+      const dateCols = hasRep ? [7, 8] : [5, 6];
+      doc.text(fmtDay(dates?.citeoSignedDate) || "—", x, y + 4.2);
+      x += colWidths[dateCols[0]];
+      doc.text(fmtDay(dates?.uberDeclaredAt) || "—", x, y + 4.2);
 
       y += rowH;
     });
