@@ -10655,6 +10655,8 @@ export type Database = {
       }
       myli_reviews: {
         Row: {
+          absa: Json | null
+          absa_fetched: boolean | null
           chain_id: string
           content: string | null
           has_text: boolean | null
@@ -10676,6 +10678,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          absa?: Json | null
+          absa_fetched?: boolean | null
           chain_id: string
           content?: string | null
           has_text?: boolean | null
@@ -10696,6 +10700,8 @@ export type Database = {
           uber_store_uuid?: string | null
         }
         Update: {
+          absa?: Json | null
+          absa_fetched?: boolean | null
           chain_id?: string
           content?: string | null
           has_text?: boolean | null
@@ -10734,6 +10740,12 @@ export type Database = {
       }
       myli_sync_state: {
         Row: {
+          absa_cursor: string | null
+          absa_done: boolean | null
+          absa_last_error: string | null
+          absa_last_run_at: string | null
+          absa_next_month: string | null
+          absa_updated_count: number | null
           backfill_cursor: string | null
           backfill_done: boolean
           backfill_from: string
@@ -10749,6 +10761,12 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          absa_cursor?: string | null
+          absa_done?: boolean | null
+          absa_last_error?: string | null
+          absa_last_run_at?: string | null
+          absa_next_month?: string | null
+          absa_updated_count?: number | null
           backfill_cursor?: string | null
           backfill_done?: boolean
           backfill_from?: string
@@ -10763,6 +10781,12 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          absa_cursor?: string | null
+          absa_done?: boolean | null
+          absa_last_error?: string | null
+          absa_last_run_at?: string | null
+          absa_next_month?: string | null
+          absa_updated_count?: number | null
           backfill_cursor?: string | null
           backfill_done?: boolean
           backfill_from?: string
@@ -18068,8 +18092,16 @@ export type Database = {
         }
         Returns: number
       }
+      myli_finish_backfill: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
       myli_match_locations: { Args: Record<PropertyKey, never>; Returns: Json }
       myli_norm: { Args: { t: string }; Returns: string }
+      myli_update_absa: {
+        Args: { p_group: number; p_rows: Json }
+        Returns: number
+      }
       norm_product_name: { Args: { t: string }; Returns: string }
       normalize_city_name: { Args: { input: string }; Returns: string }
       normalize_resto_name: { Args: { input: string }; Returns: string }

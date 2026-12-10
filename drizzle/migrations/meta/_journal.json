@@ -771,6 +771,13 @@
       "when": 1796912036031,
       "tag": "0109_create_myli_reviews_import",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1796914214449,
+      "tag": "0110_myli_absa_history",
+      "breakpoints": true
     }
   ]
 }

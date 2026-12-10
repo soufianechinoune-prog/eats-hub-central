@@ -3,6 +3,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
 import { requireSuperAdmin } from "../_shared/requireCaller.ts";
 import { authenticateCronRequest } from "../_shared/cron-auth.ts";
+import { extractAbsa, reviewUrl } from "./absa.ts";
 
 const BASE = "https://gateway.myli.io/v2";
 const GROUPS: Record<number, string> = {
@@ -100,6 +101,7 @@ Deno.serve(async (req) => {
       order_total: r.orderTotalPrice ?? null, order_external_id: r.orderExternalId || null,
       uber_store_uuid: (String(r.externalUrl ?? "").match(UBER_RE)?.[1] ?? null)?.toLowerCase() ?? null,
       last_changed_at: r.lastChangedAt ?? null,
+      ...extractAbsa(r),
     }));
     for (let i = 0; i < rows.length; i += 500) {
       const { error } = await db.from("myli_reviews").upsert(rows.slice(i, i + 500), { onConflict: "myli_review_id" });
@@ -109,17 +111,26 @@ Deno.serve(async (req) => {
   }
 
   // Reads every page of a query; returns cursor when interrupted by the time budget.
-  async function drain(group: number, firstUrl: string, onCursor?: (c: string | null) => Promise<void>) {
+  async function drain(group: number, firstUrl: string, onCursor?: (c: string | null) => Promise<void>, themesOnly = false) {
     let url: string | null = firstUrl, n = 0;
     while (url) {
       if (left() < 20_000) return { n, interrupted: true };
       const r = await myli(url);
       if (r.status === 429) return { n, interrupted: true };
       if (r.status !== 200) throw new Error(`reviews ${group}: HTTP ${r.status} ${r.body?.detail ?? ""}`);
-      n += await upsertReviews(group, r.body.data ?? []);
+      if (themesOnly) {
+        const rows = (r.body.data ?? []).map((review: Any) => ({ myli_review_id: review.id, ...extractAbsa(review) }));
+        if (rows.length) {
+          const { data, error } = await db.rpc("myli_update_absa", { p_group: group, p_rows: rows });
+          if (error) throw new Error(`ABSA update: ${error.message}`);
+          n += data ?? 0;
+        }
+      } else {
+        n += await upsertReviews(group, r.body.data ?? []);
+      }
       const next: string | null = r.body.metadata?.pagination?.nextCursor ?? null;
       if (onCursor) await onCursor(next);
-      url = next ? `${BASE}/reviews?cursor=${encodeURIComponent(next)}&limit=${PAGE}` : null;
+      url = next ? reviewUrl(BASE, { cursor: next, limit: String(PAGE) }, themesOnly) : null;
     }
     return { n, interrupted: false };
   }
@@ -134,8 +145,8 @@ Deno.serve(async (req) => {
       }
       if (mode === "daily") {
         const end = new Date(), start = new Date(Date.now() - 10 * 86400_000);
-        const a = await drain(group, `${BASE}/reviews?groups=${group}&startDate=${iso(start)}&endDate=${iso(end)}&limit=${PAGE}`);
-        const b = await drain(group, `${BASE}/reviews?groups=${group}&changedStartDate=${iso(start)}&limit=${PAGE}`);
+        const a = await drain(group, reviewUrl(BASE, { groups: String(group), startDate: iso(start), endDate: iso(end), limit: String(PAGE) }));
+        const b = await drain(group, reviewUrl(BASE, { groups: String(group), changedStartDate: iso(start), limit: String(PAGE) }));
         g.reviews = a.n + b.n; g.interrupted = a.interrupted || b.interrupted;
         await db.from("myli_sync_state").update({ last_daily_at: new Date().toISOString(), last_run_at: new Date().toISOString(),
           reviews_upserted: st.reviews_upserted + g.reviews, last_error: null, updated_at: new Date().toISOString() }).eq("myli_group_id", group);
@@ -146,8 +157,8 @@ Deno.serve(async (req) => {
         while (left() > 20_000 && month.getTime() <= Date.now()) {
           const nextMonth = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 1));
           const first = cursor
-            ? `${BASE}/reviews?cursor=${encodeURIComponent(cursor)}&limit=${PAGE}`
-            : `${BASE}/reviews?groups=${group}&startDate=${iso(month)}&endDate=${iso(nextMonth)}&limit=${PAGE}`;
+            ? reviewUrl(BASE, { cursor, limit: String(PAGE) })
+            : reviewUrl(BASE, { groups: String(group), startDate: iso(month), endDate: iso(nextMonth), limit: String(PAGE) });
           const m = month.toISOString().slice(0, 10);
           const res = await drain(group, first, async (c) => {
             await db.from("myli_sync_state").update({ backfill_cursor: c, backfill_next_month: m, updated_at: new Date().toISOString() }).eq("myli_group_id", group);
@@ -162,9 +173,31 @@ Deno.serve(async (req) => {
         await db.from("myli_sync_state").update({ last_run_at: new Date().toISOString(), reviews_upserted: st.reviews_upserted + total,
           last_error: null }).eq("myli_group_id", group);
       }
+      if (mode === "backfill" && !st.absa_done && left() > 20_000) {
+        let month = new Date(`${st.absa_next_month}T00:00:00Z`);
+        let cursor: string | null = st.absa_cursor;
+        let total = 0;
+        while (left() > 20_000 && month.getTime() <= Date.now()) {
+          const nextMonth = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 1));
+          const first = cursor
+            ? reviewUrl(BASE, { cursor, limit: String(PAGE) }, true)
+            : reviewUrl(BASE, { groups: String(group), startDate: iso(month), endDate: iso(nextMonth), limit: String(PAGE) }, true);
+          const res = await drain(group, first, async (c) => {
+            const { error } = await db.from("myli_sync_state").update({ absa_cursor: c, absa_next_month: month.toISOString().slice(0, 10), updated_at: new Date().toISOString() }).eq("myli_group_id", group);
+            if (error) throw new Error(`ABSA checkpoint: ${error.message}`);
+          }, true);
+          total += res.n;
+          if (res.interrupted) { g.absa_interrupted = true; break; }
+          month = nextMonth; cursor = null;
+          const { error } = await db.from("myli_sync_state").update({ absa_cursor: null, absa_next_month: month.toISOString().slice(0, 10), absa_done: month.getTime() > Date.now(), updated_at: new Date().toISOString() }).eq("myli_group_id", group);
+          if (error) throw new Error(`ABSA checkpoint: ${error.message}`);
+        }
+        g.absa_updated = total;
+        await db.from("myli_sync_state").update({ absa_updated_count: st.absa_updated_count + total, absa_last_run_at: new Date().toISOString(), absa_last_error: null }).eq("myli_group_id", group);
+      }
     } catch (e) {
       g.error = (e as Error).message;
-      await db.from("myli_sync_state").update({ last_error: g.error, error_count: (st?.error_count ?? 0) + 1, last_run_at: new Date().toISOString() }).eq("myli_group_id", group);
+      await db.from("myli_sync_state").update({ last_error: g.error, absa_last_error: mode === "backfill" ? g.error : st?.absa_last_error, error_count: (st?.error_count ?? 0) + 1, last_run_at: new Date().toISOString() }).eq("myli_group_id", group);
     }
     if (left() < 20_000) break;
   }
@@ -172,5 +205,9 @@ Deno.serve(async (req) => {
   report.matching = me ? { error: me.message } : m;
   const { data: states } = await db.from("myli_sync_state").select("backfill_done");
   report.backfill_done = (states ?? []).every((s: Any) => s.backfill_done);
+  if (mode === "backfill") {
+    const { data, error } = await db.rpc("myli_finish_backfill");
+    report.temporary_cron_removed = error ? { error: error.message } : data;
+  }
   return json(report);
 });

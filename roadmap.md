@@ -1,5 +1,8 @@
 # Roadmap — Données clients Chataigne (5 chantiers)
 
+## Thèmes des avis Myli
+- [x] Champs ABSA et checkpoints dédiés ajoutés ; synchronisation enrichie déployée, six tests réussis, rattrapage lancé (1 200 avis enrichis au premier contrôle). Le cron existant poursuit les deux rattrapages et se supprime quand les deux groupes sont terminés.
+
 ## ADEME — repli SIREN réseau
 - [x] Repli SIREN réseau déployé et six restaurants actualisés avec IDU ADEME ; aucun changement CITEO. Quatre tests réussis et sept appels connectés réels vérifiés.
 - [x] Tasty Saint-Priest 10922326300012 : aucun résultat SIRET/SIREN ni IDU. Trois paires de SIRET actifs partagés listées sans modification ; derniers instantanés Non trouvé : CS 25, TC 11, BF 1. Page Éco TC connectée affiche 78 inscrits / 11 non trouvés / 5 sans SIRET.
