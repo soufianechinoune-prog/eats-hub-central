@@ -10549,6 +10549,34 @@ export type Database = {
           },
         ]
       }
+      myli_api_probe: {
+        Row: {
+          body: Json | null
+          body_text: string | null
+          created_at: string
+          endpoint: string | null
+          http_status: number | null
+          id: number
+        }
+        ComputedFields: never
+        Insert: {
+          body?: Json | null
+          body_text?: string | null
+          created_at?: string
+          endpoint?: string | null
+          http_status?: number | null
+          id?: number
+        }
+        Update: {
+          body?: Json | null
+          body_text?: string | null
+          created_at?: string
+          endpoint?: string | null
+          http_status?: number | null
+          id?: number
+        }
+        Relationships: []
+      }
       notifications: {
         Row: {
           body: string | null
