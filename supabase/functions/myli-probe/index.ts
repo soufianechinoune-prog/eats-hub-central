@@ -24,10 +24,26 @@ Deno.serve(async (req) => {
 
   const key = Deno.env.get("MYLI_API_KEY");
   if (!key) return json({ error: "MYLI_API_KEY missing" }, 500);
+  let urls = URLS;
+  if (req.method === "POST") {
+    const raw = await req.text();
+    if (raw.trim()) {
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch { return json({ error: "invalid JSON body" }, 400); }
+      const list = (parsed as { urls?: unknown })?.urls;
+      if (list !== undefined) {
+        if (!Array.isArray(list) || list.length === 0 || list.length > 50 ||
+            !list.every((u) => typeof u === "string" && u.startsWith("https://gateway.myli.io/"))) {
+          return json({ error: "urls must be a non-empty array (max 50) of URLs starting with https://gateway.myli.io/" }, 400);
+        }
+        urls = list as string[];
+      }
+    }
+  }
   const db = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey);
   const results: { endpoint: string; http_status: number | null }[] = [];
 
-  for (const endpoint of URLS) {
+  for (const endpoint of urls) {
     let status: number | null = null, body: unknown = null, bodyText: string | null = null;
     try {
       const r = await fetch(endpoint, {
