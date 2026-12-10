@@ -14475,6 +14475,7 @@ export type Database = {
       }
       uber_direct_resync_queue: {
         Row: {
+          account: string | null
           attempts: number
           id: number
           pass: string
@@ -14486,6 +14487,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          account?: string | null
           attempts?: number
           id?: number
           pass: string
@@ -14496,6 +14498,7 @@ export type Database = {
           window_start: string
         }
         Update: {
+          account?: string | null
           attempts?: number
           id?: number
           pass?: string
