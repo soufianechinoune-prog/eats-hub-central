@@ -132,14 +132,36 @@ interface GainSettings {
   vatItems: number | null; vatFees: number | null; vatUber: number | null; vatNote: string | null; stripePct: number | null; stripeFixed: number | null;
   /** Frais Châtaigne : montant unique, ou paliers selon le rang de la commande dans le mois du restaurant. */
   chataigneFee: number | null; chataigneTiers: FeeTier[] | null;
+  /** restaurant_progressive : paliers par restaurant (Chicken Street). chain_volume_flat : tarif unique selon le volume du mois de l'enseigne (Tasty Crousty). */
+  chataigneBasis: string | null; graceUntil: string | null; graceMaxFee: number | null;
+  /** TVA facturée sur les frais Châtaigne (0 = autoliquidée). */
+  vatChataigne: number | null;
 }
 const feeEur = (v: number) => `${v.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} €`;
 const nth = (v: number) => (v === 1 ? "1re" : `${v}e`);
 /** Explication des frais Châtaigne, écrite à partir du réglage de l'enseigne (jamais en dur). */
-function chataigneTip(st: GainSettings | undefined): string {
+function chataigneVatTxt(st: GainSettings | undefined, tax: TaxMode): string {
+  const v = st?.vatChataigne ?? 0;
+  if (v <= 0) return "Hors taxe, TVA autoliquidée.";
+  return tax === "ht" ? `Hors taxe : TVA de ${pct(v)} retirée (le restaurant la récupère).` : `TTC : TVA de ${pct(v)} comprise (le restaurant la récupère).`;
+}
+function chataigneTip(st: GainSettings | undefined, tax: TaxMode = "ht"): string {
   const tiers = st?.chataigneTiers;
+  const vat = chataigneVatTxt(st, tax);
+  if (st?.chataigneBasis === "chain_volume_flat" && tiers && tiers.length > 0) {
+    let from = 0;
+    const parts = tiers.map((t) => {
+      const txt = t.upTo == null ? `au-delà de ${from.toLocaleString("fr-FR")} : ${feeEur(t.fee)}` : `${from.toLocaleString("fr-FR")} à ${t.upTo.toLocaleString("fr-FR")} : ${feeEur(t.fee)}`;
+      from = (t.upTo ?? from) + 1;
+      return txt;
+    });
+    const grace = st.graceUntil && st.graceMaxFee != null
+      ? ` Période de grâce jusqu'au ${new Date(st.graceUntil).toLocaleDateString("fr-FR")} (exclu) : ${feeEur(st.graceMaxFee)} au plus.`
+      : "";
+    return `Frais Châtaigne : un même tarif pour chaque commande, livrée ou à emporter, selon le nombre de commandes du mois de toute l'enseigne (${parts.join(" ; ")}).${grace} ${vat}`;
+  }
   if (!tiers || tiers.length === 0) {
-    return st?.chataigneFee == null ? "Frais Châtaigne : non réglés pour cette enseigne." : `Frais Châtaigne : ${feeEur(st.chataigneFee)} par commande (réglage de l'enseigne). Hors taxe, TVA autoliquidée.`;
+    return st?.chataigneFee == null ? "Frais Châtaigne : non réglés pour cette enseigne." : `Frais Châtaigne : ${feeEur(st.chataigneFee)} par commande (réglage de l'enseigne). ${vat}`;
   }
   let from = 1;
   const parts = tiers.map((t) => {
@@ -147,7 +169,7 @@ function chataigneTip(st: GainSettings | undefined): string {
     from = (t.upTo ?? from) + 1;
     return txt;
   });
-  return `Frais Châtaigne, par restaurant : ${parts.join(", ")}. Le total du mois est réparti sur toutes les commandes du restaurant, livrées ou à emporter : c'est donc le même montant des deux côtés. Hors taxe, TVA autoliquidée.`;
+  return `Frais Châtaigne, par restaurant : ${parts.join(", ")}. Le total du mois est réparti sur toutes les commandes du restaurant, livrées ou à emporter : c'est donc le même montant des deux côtés. ${vat}`;
 }
 const paymentTip = (st: GainSettings | undefined) =>
   st?.stripePct == null
@@ -473,7 +495,7 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
                       {row("Frais de service", order.service_fee, takeawayService)}
                       <div className="mt-1 border-t pt-2 text-xs font-medium text-muted-foreground">Le restaurant paie</div>
                       {row(`Course Uber Direct${km}`, neg(order.real_cost), "none")}
-                      {row("Frais Châtaigne", neg(order.chataigne_fee), neg(order.chataigne_fee), { tip: chataigneTip(settings) })}
+                      {row("Frais Châtaigne", neg(order.chataigne_fee), neg(order.chataigne_fee), { tip: chataigneTip(settings, tax) })}
                       {row("Frais de paiement", neg(order.stripe_fee), neg(awayPay), { tip: paymentTip(settings) })}
                       <div className="mt-1 border-t pt-1">
                         {row("Reste pour le restaurant", r2(net.reste), r2(net.resteEmp), { strong: true })}
@@ -780,6 +802,10 @@ export default function ChataigneDeliveryGain() {
         chataigneTiers: Array.isArray(r.chataigne_fee_tiers)
           ? (r.chataigne_fee_tiers as { up_to?: unknown; fee?: unknown }[]).map((t) => ({ upTo: t.up_to == null ? null : Number(t.up_to), fee: Number(t.fee) || 0 }))
           : null,
+        chataigneBasis: r.chataigne_fee_basis == null ? null : String(r.chataigne_fee_basis),
+        graceUntil: r.grace_until == null ? null : String(r.grace_until),
+        graceMaxFee: num(r.grace_max_fee),
+        vatChataigne: num(r.vat_chataigne),
       };
     },
     enabled: !!selectedChainId,
@@ -827,7 +853,7 @@ export default function ChataigneDeliveryGain() {
     () =>
       FIG_COLS.filter((c) => (c.show == null || (c.show === "fees") === hasFees) && (hasUber || ["mk", "liv"].includes(c.key))).map((c) => ({
         ...c,
-        tip: (c.key === "chat" ? chataigneTip(settings) : c.key === "pay" ? paymentTip(settings) : c.tip) + vatSuffix(c.vat, tax, settings),
+        tip: (c.key === "chat" ? chataigneTip(settings, tax) : c.key === "pay" ? paymentTip(settings) : c.tip) + vatSuffix(c.vat, tax, settings),
       })),
     [hasFees, hasUber, tax, settings],
   );
@@ -977,7 +1003,7 @@ export default function ChataigneDeliveryGain() {
                     <CalcLine label="Le restaurant paie" total={eur(totals.restaurantCostPerOrder)}>
                       <Term value={eur(totals.uberPerOrder)} label="course Uber Direct" tip={"Ce qu'Uber Direct facture au restaurant pour la course, en moyenne. Montant lu chez Uber Direct, jamais saisi à la main." + vs("uber")} />
                       <span>+</span>
-                      <Term value={eur(totals.chataignePerOrder)} label="Châtaigne" tip={chataigneTip(settings)} />
+                      <Term value={eur(totals.chataignePerOrder)} label="Châtaigne" tip={chataigneTip(settings, tax)} />
                       <span>+</span>
                       <Term value={eur(totals.paymentPerOrder)} label="paiement" tip={paymentTip(settings)} />
                     </CalcLine>
@@ -1003,7 +1029,7 @@ export default function ChataigneDeliveryGain() {
                       <Term value={eur(totals.takeawayServicePerOrder)} label="frais de service" tip={"Frais de service d'une commande à emporter, lus dans les commandes à emporter de l'enseigne." + vs("fees")} />
                     </CalcLine>
                     <CalcLine label="Le restaurant paie" total={eur((totals.chataignePerOrder ?? 0) + (totals.takeawayPaymentPerOrder ?? 0))}>
-                      <Term value={eur(totals.chataignePerOrder)} label="Châtaigne" tip={chataigneTip(settings)} />
+                      <Term value={eur(totals.chataignePerOrder)} label="Châtaigne" tip={chataigneTip(settings, tax)} />
                       <span>+</span>
                       <Term value={eur(totals.takeawayPaymentPerOrder)} label="paiement" tip={paymentTip(settings) + " À emporter, le total payé est plus bas : le paiement coûte un peu moins."} />
                     </CalcLine>
@@ -1180,7 +1206,7 @@ export default function ChataigneDeliveryGain() {
                           Les frais de service (livraison et emporté) sont lus dans les commandes.
                         </li>
                         <li>
-                          <span className="font-medium text-foreground">Frais Châtaigne</span> : {chataigneTip(settings).replace(/^Frais Châtaigne(, par restaurant)? : /, "")}{" "}
+                          <span className="font-medium text-foreground">Frais Châtaigne</span> : {chataigneTip(settings, tax).replace(/^Frais Châtaigne(, par restaurant)? : /, "")}{" "}
                           Le mois calendaire est utilisé, alors que Châtaigne facture de date à date : l'écart est de quelques centimes par commande.
                         </li>
                         <li>
