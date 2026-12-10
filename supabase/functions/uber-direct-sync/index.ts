@@ -5,6 +5,16 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import { z } from 'npm:zod@3'
 
 const CS_CHAIN_ID = '110e05b8-5136-45cc-a385-265360104844'
+const TC_CHAIN_ID = 'ce67f809-d017-41c5-8bd0-a98086cd3881'
+
+// Un compte Uber Direct par enseigne. Un compte n'est lu que si son secret est configuré.
+// Les identifiants client et compte ne sont pas secrets (ils figurent dans les URL d'API) ; seul le secret client l'est.
+type Account = { key: 'cs' | 'tc'; chainId: string; customer: string | undefined; clientId: string | undefined; secret: string | undefined; cacheId: number }
+const ACCOUNTS: Account[] = [
+  { key: 'cs', chainId: CS_CHAIN_ID, customer: Deno.env.get('UBER_DIRECT_CUSTOMER_ID'), clientId: Deno.env.get('UBER_DIRECT_CLIENT_ID'), secret: Deno.env.get('UBER_DIRECT_CLIENT_SECRET'), cacheId: 1 },
+  // Tasty Crousty : application « TASTY CROUSTY's App » (tableau de bord Uber Direct, rubrique Développeur), ajoutée le 10/12/2026.
+  { key: 'tc', chainId: TC_CHAIN_ID, customer: 'daff6852-23fb-49dd-8453-b7e261639740', clientId: 'uiCA8Y15G0LMeHVMNzQ3Hp9kW76pPcLf', secret: Deno.env.get('UBER_DIRECT_TASTY_CLIENT_SECRET'), cacheId: 2 },
+]
 const API = 'https://api.uber.com/v1/customers'
 const TOKEN_URL = 'https://auth.uber.com/oauth/v2/token'
 
@@ -17,6 +27,7 @@ const Body = z.object({
   end_dt: z.string().datetime({ offset: true }).optional(),
   days_back: z.number().int().min(0).max(40).optional(),
   max_pages: z.number().int().min(1).max(500).default(200),
+  account: z.enum(['cs', 'tc']).optional(),
 })
 
 type Rec = Record<string, unknown>
@@ -58,7 +69,7 @@ function sanitized(d: Rec) {
   }
 }
 
-function toRow(d: Rec, mapping: Map<string, { restaurant_id: string | null; chain_id: string }>) {
+function toRow(d: Rec, mapping: Map<string, { restaurant_id: string | null; chain_id: string }>, defaultChain: string) {
   const pickup = obj(d.pickup), dropoff = obj(d.dropoff), manifest = obj(d.manifest)
   const storeId = str(pickup.external_store_id) ?? str(d.external_store_id)
   const items = Array.isArray(d.manifest_items) ? (d.manifest_items as Rec[]) : []
@@ -83,7 +94,7 @@ function toRow(d: Rec, mapping: Map<string, { restaurant_id: string | null; chai
   const map = storeId ? mapping.get(storeId) : undefined
   return {
     id: String(d.id),
-    chain_id: map?.chain_id ?? CS_CHAIN_ID,
+    chain_id: map?.chain_id ?? defaultChain,
     external_id: str(d.external_id),
     external_store_id: storeId,
     pickup_name: str(pickup.name),
@@ -113,23 +124,23 @@ function toRow(d: Rec, mapping: Map<string, { restaurant_id: string | null; chai
   }
 }
 
-async function getToken(admin: SupabaseClient): Promise<string> {
-  const { data } = await admin.from('uber_direct_token_cache').select('access_token, expires_at').eq('id', 1).maybeSingle()
+async function getToken(admin: SupabaseClient, acc: Account): Promise<string> {
+  const { data } = await admin.from('uber_direct_token_cache').select('access_token, expires_at').eq('id', acc.cacheId).maybeSingle()
   if (data && Date.parse(data.expires_at) - Date.now() > 3600_000) return data.access_token
   const res = await fetch(TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
-      client_id: Deno.env.get('UBER_DIRECT_CLIENT_ID') ?? '',
-      client_secret: Deno.env.get('UBER_DIRECT_CLIENT_SECRET') ?? '',
+      client_id: acc.clientId ?? '',
+      client_secret: acc.secret ?? '',
       grant_type: 'client_credentials', scope: 'eats.deliveries',
     }),
   })
-  if (!res.ok) throw new Error(`token ${res.status}`)
+  if (!res.ok) throw new Error(`token ${acc.key} ${res.status}`)
   const t = await res.json()
   // Cache 29 jours max (limite Uber : 100 demandes/heure)
   const ttl = Math.min(Number(t.expires_in ?? 2592000), 29 * 86400) * 1000
-  await admin.from('uber_direct_token_cache').upsert({ id: 1, access_token: t.access_token, expires_at: new Date(Date.now() + ttl).toISOString() })
+  await admin.from('uber_direct_token_cache').upsert({ id: acc.cacheId, access_token: t.access_token, expires_at: new Date(Date.now() + ttl).toISOString() })
   return t.access_token
 }
 
@@ -155,12 +166,12 @@ Deno.serve(async (req) => {
   let queueId: number | null = null
   if (!allowed) {
     // Relecture planifiée : une fenêtre de la file par appel, puis arrêt automatique de la tâche quand la file est vide.
-    const { data: next } = await admin.from('uber_direct_resync_queue').select('id, window_start, window_end, attempts')
+    const { data: next } = await admin.from('uber_direct_resync_queue').select('id, window_start, window_end, attempts, account')
       .in('status', ['pending', 'error']).lt('attempts', 3).order('window_start').limit(1).maybeSingle()
     if (next) {
       queueId = next.id
       await admin.from('uber_direct_resync_queue').update({ status: 'running', attempts: next.attempts + 1, updated_at: new Date().toISOString() }).eq('id', next.id)
-      p = { mode: 'sync', start_dt: next.window_start, end_dt: next.window_end, max_pages: 200 } as typeof p
+      p = { mode: 'sync', start_dt: next.window_start, end_dt: next.window_end, max_pages: 200, account: next.account ?? undefined } as typeof p
     }
   }
   if (!allowed && queueId == null) {
@@ -173,13 +184,12 @@ Deno.serve(async (req) => {
   }
   const end = p.end_dt ? new Date(p.end_dt) : new Date()
   const start = p.start_dt ? new Date(p.start_dt) : new Date(end.getTime() - (p.days_back ?? 3) * 86400_000)
-  const customer = Deno.env.get('UBER_DIRECT_CUSTOMER_ID')
-  if (!customer) return json({ error: 'missing customer id' }, 500)
+  const accounts = ACCOUNTS.filter((a) => a.customer && a.clientId && a.secret && (!p.account || a.key === p.account))
+  if (!accounts.length) return json({ error: 'missing Uber Direct credentials' }, 500)
 
   const { data: runRow } = await admin.from('uber_direct_sync_runs')
     .insert({ window_start: start.toISOString(), window_end: end.toISOString(), mode: p.mode }).select('id').single()
   try {
-    const token = await getToken(admin)
     const { data: maps } = await admin.from('uber_direct_store_mapping').select('external_store_id, restaurant_id, chain_id')
     // Clé exacte : pickup.external_store_id (loc_*) = identifiant de lieu Châtaigne. Aucun rapprochement par nom.
     const { data: chMaps } = await admin.from('chataigne_location_mapping').select('chataigne_location_id, restaurant_id, chain_id')
@@ -195,7 +205,8 @@ Deno.serve(async (req) => {
     // Constat : l'API plafonne la pagination à 500 courses par fenêtre (offset ≥ 500 → vide).
     // On découpe donc en tranches de 6 h, redécoupées si une tranche atteint le plafond.
     let fetched = 0, upserted = 0, pages = 0
-    const seenStores = new Map<string, string | null>()
+    const seenStores = new Map<string, { name: string | null; chain: string }>()
+    let customer = '', token = '', acc = accounts[0]
     const CAP = 500
     const fetchWindow = async (ws: Date, we: Date): Promise<void> => {
       let offset = 0, got = 0
@@ -221,9 +232,9 @@ Deno.serve(async (req) => {
       // dans les ~20 minutes avant la fin d'une tranche revenait dans la tranche suivante, où l'ancien filtre
       // (création dans la tranche) l'écartait. Résultat : aucune course créée entre 11 h 10 et 11 h 30, 17 h 10 et
       // 17 h 30, 23 h 10 et 23 h 30 (heure de Paris) depuis le 12/11. L'enregistrement par identifiant évite tout doublon.
-      const rows = batch.map((d) => toRow(d, mapping)).filter((r) => !!r.id)
+      const rows = batch.map((d) => toRow(d, mapping, acc.chainId)).filter((r) => !!r.id)
       const uniq = [...new Map(rows.map((r) => [r.id, r])).values()]
-      for (const r of uniq) if (r.external_store_id) seenStores.set(r.external_store_id, r.pickup_name)
+      for (const r of uniq) if (r.external_store_id) seenStores.set(r.external_store_id, { name: r.pickup_name, chain: acc.chainId })
       fetched += got
       if (uniq.length) {
         for (const r of uniq) {
@@ -235,28 +246,35 @@ Deno.serve(async (req) => {
         upserted += uniq.length
       }
     }
-    if (p.mode === 'probe') {
-      const q = new URLSearchParams({ limit: '1', offset: '0', start_dt: start.toISOString(), end_dt: end.toISOString() })
-      const res = await fetch(`${API}/${customer}/deliveries?${q}`, { headers: { Authorization: `Bearer ${token}` } })
-      const body = await res.json()
-      const d0 = obj((body.data ?? [])[0])
-      return json({ dropoff_addr_keys: Object.keys(obj(obj(d0.dropoff).detailed_address)), sample: d0.id ? sanitized(d0) : null })
-    }
-    const STEP = 6 * 3600_000
-    for (let t = start.getTime(); t < end.getTime(); t += STEP) {
-      await fetchWindow(new Date(t), new Date(Math.min(t + STEP, end.getTime())))
+    const byAccount: Record<string, number> = {}
+    for (acc of accounts) {
+      customer = acc.customer!
+      token = await getToken(admin, acc)
+      const before = fetched
+      if (p.mode === 'probe') {
+        const q = new URLSearchParams({ limit: '1', offset: '0', start_dt: start.toISOString(), end_dt: end.toISOString() })
+        const res = await fetch(`${API}/${customer}/deliveries?${q}`, { headers: { Authorization: `Bearer ${token}` } })
+        const body = await res.json()
+        const d0 = obj((body.data ?? [])[0])
+        return json({ dropoff_addr_keys: Object.keys(obj(obj(d0.dropoff).detailed_address)), sample: d0.id ? sanitized(d0) : null })
+      }
+      const STEP = 6 * 3600_000
+      for (let t = start.getTime(); t < end.getTime(); t += STEP) {
+        await fetchWindow(new Date(t), new Date(Math.min(t + STEP, end.getTime())))
+      }
+      byAccount[acc.key] = fetched - before
     }
     // Magasins inconnus : enregistrés non mappés (restaurant_id NULL), jamais devinés
-    const unknown = [...seenStores].filter(([k]) => !known.has(k)).map(([k, n]) => {
+    const unknown = [...seenStores].filter(([k]) => !known.has(k)).map(([k, v]) => {
       const ch = chMap.get(k)
-      return { external_store_id: k, pickup_name: n, chain_id: ch?.chain_id ?? CS_CHAIN_ID, restaurant_id: ch?.restaurant_id ?? null, match_method: ch?.restaurant_id ? 'chataigne_location_id' : null }
+      return { external_store_id: k, pickup_name: v.name, chain_id: ch?.chain_id ?? v.chain, restaurant_id: ch?.restaurant_id ?? null, match_method: ch?.restaurant_id ? 'chataigne_location_id' : null }
     })
     if (unknown.length) await admin.from('uber_direct_store_mapping').upsert(unknown, { onConflict: 'external_store_id', ignoreDuplicates: true })
     await admin.from('uber_direct_sync_runs').update({ finished_at: new Date().toISOString(), status: 'ok', fetched, upserted, pages }).eq('id', runRow?.id)
     const { error: refreshErr } = await admin.rpc('refresh_uber_direct_cost_mv')
     if (refreshErr) console.error('cost projection refresh failed', refreshErr.message)
     if (queueId != null) await admin.from('uber_direct_resync_queue').update({ status: 'done', result: { fetched, upserted, pages }, updated_at: new Date().toISOString() }).eq('id', queueId)
-    return json({ ok: true, fetched, upserted, pages, new_unmapped_stores: unknown.length })
+    return json({ ok: true, fetched, upserted, pages, by_account: byAccount, new_unmapped_stores: unknown.length })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     await admin.from('uber_direct_sync_runs').update({ finished_at: new Date().toISOString(), status: 'error', error: msg }).eq('id', runRow?.id)
