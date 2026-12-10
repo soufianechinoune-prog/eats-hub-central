@@ -471,14 +471,11 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
                     );
                   }
                   const awayPay = order.stripe_extra == null ? null : r2(order.stripe_fee - order.stripe_extra);
-                  const COLS = "grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-baseline gap-x-3";
-                  const row = (label: string, delivered: number | null, away: number | null | "none", opts: { strong?: boolean; tip?: string } = {}) => (
+                  const COLS = "grid grid-cols-[minmax(0,1fr)_5.5rem] items-baseline gap-x-3";
+                  const row = (label: string, delivered: number | null, _away: unknown, opts: { strong?: boolean; tip?: string } = {}) => (
                     <div className={cn(COLS, "py-1 text-sm", opts.strong && "font-semibold")} title={opts.tip}>
                       <span className={cn(!opts.strong && "text-muted-foreground")}>{label}</span>
                       <span className={cn("whitespace-nowrap text-right tabular-nums", opts.strong && tone(delivered))}>{delivered == null ? "inconnu" : eur(delivered, true)}</span>
-                      <span className={cn("whitespace-nowrap text-right tabular-nums", away === "none" && "text-muted-foreground", opts.strong && away !== "none" && tone(away))}>
-                        {away === "none" ? "aucun" : away == null ? "—" : eur(away, true)}
-                      </span>
                     </div>
                   );
                   const neg = (v: number | null) => (v == null ? null : -v);
@@ -487,7 +484,6 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
                       <div className={cn(COLS, "border-b pb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground")}>
                         <span />
                         <span className="text-right">Livraison</span>
-                        <span className="text-right">Emporté</span>
                       </div>
                       <div className="pt-2 text-xs font-medium text-muted-foreground">Le client paie en plus des produits</div>
                       {row("Markup (prix livraison − prix emporté)", order.markup, "none")}
@@ -498,17 +494,11 @@ function OrderSheet({ order: pageOrder, restaurantId, restaurantName, onClose, t
                       {row("Frais Châtaigne", neg(order.chataigne_fee), neg(order.chataigne_fee), { tip: chataigneTip(settings, tax) })}
                       {row("Frais de paiement", neg(order.stripe_fee), neg(awayPay), { tip: paymentTip(settings) })}
                       <div className="mt-1 border-t pt-1">
-                        {row("Reste pour le restaurant", r2(net.reste), r2(net.resteEmp), { strong: true })}
+                        {row("Reste vs la même commande au comptoir", r2(net.reste), null, { strong: true })}
                       </div>
                       <p className="pt-1 text-xs text-muted-foreground">
-                        Objectif : 0 €. Un reste négatif est payé par le restaurant.
-                        {order.takeaway_gap != null && (
-                          <>
-                            {" "}Sur cette commande, la livraison laisse{" "}
-                            <span className={cn("font-semibold tabular-nums", tone(order.takeaway_gap))}>{eur(Math.abs(order.takeaway_gap))}</span>{" "}
-                            de {order.takeaway_gap >= 0 ? "plus" : "moins"} que la même commande à emporter.
-                          </>
-                        )}
+                        Au comptoir, la même commande laisse 0 € en plus des produits (aucun frais) : ce reste est donc directement l'écart avec le comptoir.
+                        Un reste négatif est payé par le restaurant.
                         {" "}Passez la souris sur les frais Châtaigne ou de paiement pour voir comment ils sont comptés.
                       </p>
                     </div>
@@ -555,9 +545,7 @@ const FIG_COLS: FigCol[] = [
   { key: "pay", vat: "none", label: "Paiement", tip: "", neg: true, show: "fees" },
   { key: "km", vat: "none", label: "Distance", tip: "Distance de la course (moyenne pour un restaurant).", km: true },
   { key: "gain", vat: "mix", label: "Reste après la course", tip: "Markup + frais de livraison payés par le client − course Uber Direct. Les frais Châtaigne et de paiement ne sont pas réglés pour cette enseigne : ils ne sont pas déduits.", sign: true, strong: true, show: "nofees" },
-  { key: "reste", vat: "mix", label: "Reste livraison", tip: "Ce qui reste au restaurant sur la commande livrée : ce que le client paie en plus des produits (markup + frais de livraison + frais de service) − ce que le restaurant paie (Uber Direct + Châtaigne + paiement). Objectif : 0 €. Négatif : le restaurant paie la différence de sa poche.", sign: true, strong: true, show: "fees" },
-  { key: "resteEmp", vat: "mix", label: "Reste emporté", tip: "Le même calcul pour la même commande à emporter : frais de service emporté − Châtaigne − paiement (il n'y a ni markup, ni frais de livraison, ni course).", sign: true, show: "fees" },
-  { key: "ecart", vat: "mix", label: "Livraison − emporté", tip: "Reste livraison − reste emporté. Positif : la commande livrée laisse plus au restaurant que la même à emporter.", sign: true, show: "fees" },
+  { key: "reste", vat: "mix", label: "Reste livraison vs emporté", tip: "Ce que la commande livrée laisse au restaurant en plus de la même commande vendue au comptoir : ce que le client paie en plus des produits (markup + frais de livraison + frais de service) − ce que le restaurant paie pour la livrer (Uber Direct + Châtaigne + paiement). La référence est la même commande vendue au comptoir du restaurant : les produits à leur prix emporté, sans aucun frais, donc 0 €. Positif : la livraison rapporte plus que le comptoir. Négatif : le restaurant paie la différence de sa poche.", sign: true, strong: true, show: "fees" },
 ];
 
 const fmtFig = (c: FigCol, v: number | null) => (c.km ? (v == null ? "—" : `${v.toFixed(1).replace(".", ",")} km`) : eur(c.neg && v != null ? -v : v, c.sign));
@@ -717,8 +705,7 @@ function OffersView({ start, end, restaurantIds, scope, tax }: { start: string; 
                         <TableHead className={th}>Markup / cmd</TableHead>
                         <TableHead className={th}>Frais livr. / cmd</TableHead>
                         <TableHead className={th}>Uber Direct / cmd</TableHead>
-                        <TableHead className={cn(th, "font-bold text-foreground")}>Reste livraison / cmd</TableHead>
-                        <TableHead className={th}>Livraison − emporté / cmd</TableHead>
+                        <TableHead className={cn(th, "font-bold text-foreground")}>Reste livraison vs emporté / cmd</TableHead>
                         <TableHead className={th}>Remise / cmd</TableHead>
                         <TableHead className={th}>Remises accordées</TableHead>
                       </TableRow>
@@ -746,7 +733,6 @@ function OffersView({ start, end, restaurantIds, scope, tax }: { start: string; 
                           <TableCell className={td}>{eur(r.feesPerOrder)}</TableCell>
                           <TableCell className={td}>{eur(r.uberPerOrder)}</TableCell>
                           <TableCell className={cn(td, "font-semibold", tone(r.netPerOrder ?? r.gainPerOrder))} title={r.netPerOrder == null ? "Frais Châtaigne et de paiement non réglés : reste après la course seulement." : undefined}>{eur(r.netPerOrder ?? r.gainPerOrder, true)}</TableCell>
-                          <TableCell className={cn(td, tone(r.gapPerOrder))}>{eur(r.gapPerOrder, true)}</TableCell>
                           <TableCell className={td}>{r.discounts > 0 ? eur(r.discountPerOrder) : "—"}</TableCell>
                           <TableCell className={td}>{r.discounts > 0 ? eur(r.discounts) : "—"}</TableCell>
                         </TableRow>
@@ -907,9 +893,7 @@ export default function ChataigneDeliveryGain() {
           "Frais de paiement (€)": f.pay,
           "Distance moyenne (km)": f.km,
           "Reste après la course : markup + frais de livraison − Uber Direct (€)": f.gain,
-          "Reste pour le restaurant en livraison (€)": f.reste,
-          "Reste pour le restaurant, mêmes commandes à emporter (€)": f.resteEmp,
-          "Livraison − emporté (€)": f.ecart,
+          "Reste livraison vs emporté comptoir (€)": f.reste,
           "Articles sans prix emporté connu": r.qty_no_ref,
         };
       }),
@@ -980,12 +964,12 @@ export default function ChataigneDeliveryGain() {
             <>
               {/* ---------------- Ce qui reste au restaurant : en livraison, puis la même commande à emporter ---------------- */}
               {hasFees ? (
-                <section className="grid gap-3 lg:grid-cols-2">
+                <section className="grid gap-3">
                   <Question
-                    title="Commande livrée : que reste-t-il au restaurant ?"
+                    title="Commande livrée : que laisse-t-elle de plus qu'au comptoir ?"
                     value={totals.netDeliveryPerOrder}
-                    verdict={(totals.netDeliveryPerOrder ?? 0) >= 0 ? "tout est couvert, il reste ce montant" : "il manque ce montant, payé par le restaurant"}
-                    tip={"Reste pour le restaurant = ce que le client paie en plus des produits (markup + frais de livraison + frais de service) − ce que le restaurant paie (course Uber Direct + frais Châtaigne + frais de paiement). Objectif : 0 €." + vs("mix")}
+                    verdict={(totals.netDeliveryPerOrder ?? 0) >= 0 ? "la livraison laisse ce montant de plus que le comptoir" : "la livraison laisse ce montant de moins que le comptoir, payé par le restaurant"}
+                    tip={"Reste livraison vs emporté = ce que le client paie en plus des produits (markup + frais de livraison + frais de service) − ce que le restaurant paie pour la livrer (course Uber Direct + frais Châtaigne + frais de paiement). La référence est la même commande vendue au comptoir : les produits à leur prix emporté, sans aucun frais, donc 0 €." + vs("mix")}
                     period={
                       <>
                         Sur la période : <span className={cn("font-semibold tabular-nums", tone(totals.netDelivery))}>{eur(totals.netDelivery, true)}</span> sur {int(totals.pricedOrders)} commandes · objectif : 0 €
@@ -1006,32 +990,6 @@ export default function ChataigneDeliveryGain() {
                       <Term value={eur(totals.chataignePerOrder)} label="Châtaigne" tip={chataigneTip(settings, tax)} />
                       <span>+</span>
                       <Term value={eur(totals.paymentPerOrder)} label="paiement" tip={paymentTip(settings)} />
-                    </CalcLine>
-                  </Question>
-                  <Question
-                    title="La même commande à emporter"
-                    value={totals.netTakeawayPerOrder}
-                    verdict={(totals.netTakeawayPerOrder ?? 0) >= 0 ? "tout est couvert, il reste ce montant" : "il manque ce montant, payé par le restaurant"}
-                    tip={"Le même calcul si le client était venu chercher sa commande : frais de service emporté − frais Châtaigne − frais de paiement. Il n'y a ni markup, ni frais de livraison, ni course." + vs("mix")}
-                    period={
-                      totals.takeawayGapPerOrder == null ? (
-                        <>Comparaison avec la livraison non calculable.</>
-                      ) : (
-                        <>
-                          Livraison comparée à l'emporté :{" "}
-                          <span className={cn("font-semibold tabular-nums", tone(totals.takeawayGapPerOrder))}>{eur(totals.takeawayGapPerOrder, true)}</span> par commande
-                          {" · "}une commande livrée laisse {totals.takeawayGapPerOrder >= 0 ? "plus" : "moins"} au restaurant que la même à emporter
-                        </>
-                      )
-                    }
-                  >
-                    <CalcLine label="Le client paie en plus des produits" total={eur(totals.takeawayServicePerOrder)}>
-                      <Term value={eur(totals.takeawayServicePerOrder)} label="frais de service" tip={"Frais de service d'une commande à emporter, lus dans les commandes à emporter de l'enseigne." + vs("fees")} />
-                    </CalcLine>
-                    <CalcLine label="Le restaurant paie" total={eur((totals.chataignePerOrder ?? 0) + (totals.takeawayPaymentPerOrder ?? 0))}>
-                      <Term value={eur(totals.chataignePerOrder)} label="Châtaigne" tip={chataigneTip(settings, tax)} />
-                      <span>+</span>
-                      <Term value={eur(totals.takeawayPaymentPerOrder)} label="paiement" tip={paymentTip(settings) + " À emporter, le total payé est plus bas : le paiement coûte un peu moins."} />
                     </CalcLine>
                   </Question>
                 </section>
@@ -1202,8 +1160,8 @@ export default function ChataigneDeliveryGain() {
                           Le prix des produits eux-mêmes n'entre pas dans le calcul : il est le même en livraison et à emporter. Objectif : 0 €.
                         </li>
                         <li>
-                          <span className="font-medium text-foreground">La même commande à emporter</span> : frais de service emporté − frais Châtaigne − frais de paiement.
-                          Les frais de service (livraison et emporté) sont lus dans les commandes.
+                          <span className="font-medium text-foreground">Référence emporté</span> : la même commande vendue au comptoir du restaurant, les produits à leur prix emporté,
+                          sans frais de service ni aucun autre frais. Elle laisse 0 € en plus des produits : le reste livraison est donc directement l'écart avec l'emporté.
                         </li>
                         <li>
                           <span className="font-medium text-foreground">Frais Châtaigne</span> : {chataigneTip(settings, tax).replace(/^Frais Châtaigne(, par restaurant)? : /, "")}{" "}
