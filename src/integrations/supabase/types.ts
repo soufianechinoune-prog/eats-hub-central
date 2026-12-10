@@ -10577,6 +10577,215 @@ export type Database = {
         }
         Relationships: []
       }
+      myli_locations: {
+        Row: {
+          chain_id: string
+          city: string | null
+          country_code: string | null
+          deliveroo_review_count: number | null
+          google_review_count: number | null
+          google_url: string | null
+          latitude: number | null
+          longitude: number | null
+          match_method: string | null
+          myli_group_id: number
+          myli_location_id: number
+          name: string | null
+          postal_code: string | null
+          restaurant_id: string | null
+          status: string | null
+          uber_review_count: number | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          chain_id: string
+          city?: string | null
+          country_code?: string | null
+          deliveroo_review_count?: number | null
+          google_review_count?: number | null
+          google_url?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          match_method?: string | null
+          myli_group_id: number
+          myli_location_id: number
+          name?: string | null
+          postal_code?: string | null
+          restaurant_id?: string | null
+          status?: string | null
+          uber_review_count?: number | null
+          updated_at?: string
+        }
+        Update: {
+          chain_id?: string
+          city?: string | null
+          country_code?: string | null
+          deliveroo_review_count?: number | null
+          google_review_count?: number | null
+          google_url?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          match_method?: string | null
+          myli_group_id?: number
+          myli_location_id?: number
+          name?: string | null
+          postal_code?: string | null
+          restaurant_id?: string | null
+          status?: string | null
+          uber_review_count?: number | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "myli_locations_chain_id_fkey"
+            columns: ["chain_id"]
+            isOneToOne: false
+            referencedRelation: "chains"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "myli_locations_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      myli_reviews: {
+        Row: {
+          chain_id: string
+          content: string | null
+          has_text: boolean | null
+          imported_at: string
+          is_deleted: boolean
+          last_changed_at: string | null
+          myli_location_id: number
+          myli_review_id: number
+          order_external_id: string | null
+          order_total: number | null
+          platform: string | null
+          published_at: string | null
+          responded: boolean | null
+          response_type: string | null
+          restaurant_id: string | null
+          score: number | null
+          themes: string[] | null
+          uber_store_uuid: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          chain_id: string
+          content?: string | null
+          has_text?: boolean | null
+          imported_at?: string
+          is_deleted?: boolean
+          last_changed_at?: string | null
+          myli_location_id: number
+          myli_review_id: number
+          order_external_id?: string | null
+          order_total?: number | null
+          platform?: string | null
+          published_at?: string | null
+          responded?: boolean | null
+          response_type?: string | null
+          restaurant_id?: string | null
+          score?: number | null
+          themes?: string[] | null
+          uber_store_uuid?: string | null
+        }
+        Update: {
+          chain_id?: string
+          content?: string | null
+          has_text?: boolean | null
+          imported_at?: string
+          is_deleted?: boolean
+          last_changed_at?: string | null
+          myli_location_id?: number
+          myli_review_id?: number
+          order_external_id?: string | null
+          order_total?: number | null
+          platform?: string | null
+          published_at?: string | null
+          responded?: boolean | null
+          response_type?: string | null
+          restaurant_id?: string | null
+          score?: number | null
+          themes?: string[] | null
+          uber_store_uuid?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "myli_reviews_chain_id_fkey"
+            columns: ["chain_id"]
+            isOneToOne: false
+            referencedRelation: "chains"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "myli_reviews_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      myli_sync_state: {
+        Row: {
+          backfill_cursor: string | null
+          backfill_done: boolean
+          backfill_from: string
+          backfill_next_month: string | null
+          chain_id: string
+          error_count: number
+          last_daily_at: string | null
+          last_error: string | null
+          last_run_at: string | null
+          myli_group_id: number
+          reviews_upserted: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          backfill_cursor?: string | null
+          backfill_done?: boolean
+          backfill_from?: string
+          backfill_next_month?: string | null
+          chain_id: string
+          error_count?: number
+          last_daily_at?: string | null
+          last_error?: string | null
+          last_run_at?: string | null
+          myli_group_id: number
+          reviews_upserted?: number
+          updated_at?: string
+        }
+        Update: {
+          backfill_cursor?: string | null
+          backfill_done?: boolean
+          backfill_from?: string
+          backfill_next_month?: string | null
+          chain_id?: string
+          error_count?: number
+          last_daily_at?: string | null
+          last_error?: string | null
+          last_run_at?: string | null
+          myli_group_id?: number
+          reviews_upserted?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "myli_sync_state_chain_id_fkey"
+            columns: ["chain_id"]
+            isOneToOne: false
+            referencedRelation: "chains"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notifications: {
         Row: {
           body: string | null
@@ -17859,6 +18068,8 @@ export type Database = {
         }
         Returns: number
       }
+      myli_match_locations: { Args: Record<PropertyKey, never>; Returns: Json }
+      myli_norm: { Args: { t: string }; Returns: string }
       norm_product_name: { Args: { t: string }; Returns: string }
       normalize_city_name: { Args: { input: string }; Returns: string }
       normalize_resto_name: { Args: { input: string }; Returns: string }
