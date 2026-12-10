@@ -141,6 +141,7 @@ function channelFromPath(
     return { channel: "global", subId: "network" };
   }
   if (pathname === "/live") return { channel: "global", subId: "live" };
+  if (pathname === "/analytics/reputation") return { channel: "global", subId: "reputation" };
   if (platform === "deliveroo") {
     const d = DELIVEROO_SUB_ITEMS.find((s) => s.route && pathname.startsWith(s.route));
     if (d) return { channel: "deliveroo", subId: d.id };
@@ -307,7 +308,7 @@ export function OverviewChannelSidebar({
         <div className="space-y-0.5">
           <NavButton
             item={globalItem}
-            isActive={activeChannel === globalItem.id && currentSubId !== "live"}
+            isActive={activeChannel === globalItem.id && currentSubId !== "live" && currentSubId !== "reputation"}
             onClick={() => handleChannelClick(globalItem)}
           />
           <NavButton
@@ -319,6 +320,11 @@ export function OverviewChannelSidebar({
             item={{ id: "global", label: "Mix produit", sublabel: "Nouveautés, volume vs panier", icon: Package }}
             isActive={pathname === "/mix-produit"}
             onClick={() => { navigate("/mix-produit"); onNavigate?.(); }}
+          />
+          <NavButton
+            item={{ id: "global", label: "Avis & réputation", icon: Star }}
+            isActive={pathname === "/analytics/reputation"}
+            onClick={() => { navigate("/analytics/reputation"); onNavigate?.(); }}
           />
 
         </div>

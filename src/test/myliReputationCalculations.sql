@@ -1,0 +1,25 @@
+-- Run with a read-only database query; each boolean must be true.
+WITH samples(name,score,n) AS (VALUES ('A',4.5::numeric,10),('B',4.2,20),('C',5.0,9)),
+ranked AS (SELECT name,rank() OVER(ORDER BY score DESC) r FROM samples WHERE n>=10),
+scores(score) AS (VALUES (5::numeric),(5),(1),(3))
+SELECT
+ (SELECT avg(score)=3.5 FROM scores) AS simple_average,
+ (SELECT count(*) FILTER(WHERE score<=2)=1 AND count(*) FILTER(WHERE score=5)=2 FROM scores) AS score_thresholds,
+ (SELECT r=1 FROM ranked WHERE name='A') AS ranking,
+ NOT EXISTS(SELECT 1 FROM ranked WHERE name='C') AS excludes_nine_reviews,
+ public.myli_rating_alert(4.0,15,4.2,15) AS rating_boundary,
+ NOT public.myli_rating_alert(4.01,15,4.2,15) AS rating_below_boundary,
+ NOT public.myli_rating_alert(4.0,14,4.2,15) AS rating_low_volume,
+ public.myli_theme_alert(5,6) AS theme_doubled,
+ NOT public.myli_theme_alert(4,6) AS theme_low_volume,
+ NOT public.myli_theme_alert(5,8) AS theme_not_doubled,
+ public.myli_theme_alert(5,0) AS new_negative_theme,
+ (SELECT count(*)=1 FROM public.myli_theme_mentions('[{"categories":["food_quality","food_freshness","food"],"sentiment":"negative"}]')) AS no_parent_double_count,
+ public.myli_theme_family('staff_friendliness')='Équipe & accueil' AS staff_mapping,
+ public.myli_theme_family('delivery_time')='Attente & rapidité' AS waiting_mapping,
+ public.myli_theme_family('order_accuracy')='Erreurs de commande' AS accuracy_mapping,
+ public.myli_theme_family('food_freshness')='Qualité & goût' AS quality_mapping,
+ public.myli_theme_family('food_temperature')='Température' AS temperature_mapping,
+ public.myli_theme_family('portion_size')='Quantité & prix' AS quantity_mapping,
+ public.myli_theme_family('food_safety')='Propreté' AS safety_mapping,
+ public.myli_theme_family('delivery_service')='Livraison' AS delivery_mapping;

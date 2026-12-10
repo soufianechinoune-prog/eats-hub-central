@@ -42,6 +42,7 @@ const Analytics = React.lazy(() => import("./pages/Analytics"));
 const RankingDetail = React.lazy(() => import("./pages/RankingDetail"));
 const RestaurantDetail = React.lazy(() => import("./pages/RestaurantDetail"));
 const RestaurantPerformance = React.lazy(() => import("./pages/RestaurantPerformance"));
+const Reputation = React.lazy(() => import("./pages/Reputation"));
 const Messaging = React.lazy(() => import("./pages/Messaging"));
 const ReportImport = React.lazy(() => import("./pages/ReportImport"));
 const ImportGuide = React.lazy(() => import("./pages/ImportGuide"));
@@ -221,6 +222,7 @@ const App = () => {
                     <Route path="/menu-editor" element={<P><MenuEditor /></P>} />
                     <Route path="/disputes" element={<P><AppLayout><Disputes /></AppLayout></P>} />
                     <Route path="/analytics" element={<Navigate to="/analytics/overview" replace />} />
+                    <Route path="/analytics/reputation" element={<P><AppLayout><Reputation /></AppLayout></P>} />
                     <Route path="/analytics/:viewMode" element={<P><AppLayout><Analytics /></AppLayout></P>} />
                     <Route path="/analytics/ranking/:metric" element={<P><RankingDetail /></P>} />
                     <Route path="/report-import" element={<P><ImportRoute><AppLayout><ReportImport /></AppLayout></ImportRoute></P>} />

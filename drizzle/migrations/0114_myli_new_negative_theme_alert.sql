@@ -1,0 +1,2 @@
+CREATE OR REPLACE FUNCTION public.myli_theme_alert(p_recent bigint,p_before bigint) RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=public AS $$ SELECT p_recent>=5 AND p_recent::numeric>=2*p_before::numeric/3 $$;
+DO $$ BEGIN IF NOT public.myli_theme_alert(5,0) OR public.myli_theme_alert(4,0) THEN RAISE EXCEPTION 'Nouveau thème négatif'; END IF; END $$;

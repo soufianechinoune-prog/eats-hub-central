@@ -3,6 +3,11 @@
 ## Thèmes des avis Myli
 - [x] Champs ABSA et checkpoints dédiés ajoutés ; synchronisation enrichie déployée, six tests réussis, rattrapage lancé (1 200 avis enrichis au premier contrôle). Le cron existant poursuit les deux rattrapages et se supprime quand les deux groupes sont terminés.
 
+## Avis & réputation
+- [x] RPC sécurisées et mapping unique créés ; 13 tests unitaires réussis, assertions SQL de notes, classement, alertes et huit familles validées.
+- [x] Page /analytics/reputation et onglet Avis restaurant construits ; CA Mijo séparé en petits lots, classement 12 mois vérifié (111 restaurants, 6,7 s).
+- [x] Athis-Mons novembre contrôlé : 237 avis, 4,4388/5, rang 32/104, CA 147 987 €, 9 138 commandes ; écrans connectés ordinateur/mobile, 12/52 semaines, avis complet et refus inter-enseignes vérifiés.
+
 ## ADEME — repli SIREN réseau
 - [x] Repli SIREN réseau déployé et six restaurants actualisés avec IDU ADEME ; aucun changement CITEO. Quatre tests réussis et sept appels connectés réels vérifiés.
 - [x] Tasty Saint-Priest 10922326300012 : aucun résultat SIRET/SIREN ni IDU. Trois paires de SIRET actifs partagés listées sans modification ; derniers instantanés Non trouvé : CS 25, TC 11, BF 1. Page Éco TC connectée affiche 78 inscrits / 11 non trouvés / 5 sans SIRET.

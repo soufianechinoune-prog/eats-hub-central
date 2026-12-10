@@ -778,6 +778,41 @@
       "when": 1796914214449,
       "tag": "0110_myli_absa_history",
       "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1796914761825,
+      "tag": "0111_myli_reputation_analytics",
+      "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1796914795661,
+      "tag": "0112_myli_restaurant_reputation_query",
+      "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1796915102548,
+      "tag": "0113_myli_reputation_coverage",
+      "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1796915151962,
+      "tag": "0114_myli_new_negative_theme_alert",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1796915286114,
+      "tag": "0115_myli_reputation_revenue_batches",
+      "breakpoints": true
     }
   ]
 }

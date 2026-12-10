@@ -15,6 +15,8 @@ import { ChannelRevenueEvolution } from "@/components/restaurant-performance/Cha
 import { ChannelMixBar } from "@/components/restaurant-performance/ChannelMixBar";
 import { ChannelBreakdownTable } from "@/components/restaurant-performance/ChannelBreakdownTable";
 import { CHANNEL_META } from "@/components/restaurant-performance/channelMeta";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { RestaurantReputation } from "@/components/reputation/RestaurantReputation";
 
 const iso = (d: Date) => format(d, "yyyy-MM-dd");
 const MIN_DATE = "2024-01-01";
@@ -24,6 +26,7 @@ export default function RestaurantPerformance() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const ctx = useAnalyticsContext();
+  const reviewsTab = params.get("tab") === "reviews";
   const today = iso(new Date());
   const yesterday = iso(subDays(new Date(), 1));
 
@@ -49,14 +52,16 @@ export default function RestaurantPerformance() {
     queryKey: ["resto-perf-info", id],
     enabled: !!id,
     queryFn: async () => {
-      const { data, error } = await supabase.from("restaurants").select("id, name, city, chain_id").eq("id", id!).maybeSingle();
+      if (!id) return null;
+      const { data, error } = await supabase.from("restaurants").select("id, name, city, chain_id").eq("id", id).maybeSingle();
       if (error) throw error;
       return data;
     },
   });
 
-  const chainId = resto?.chain_id ?? ctx.selectedChainId;
-  const { kpis, daily, monthly } = useRestaurantPerformance(chainId, id, start, end, granularity);
+  const wrongChain = !!resto && resto.chain_id !== ctx.selectedChainId;
+  const chainId = wrongChain ? null : ctx.selectedChainId;
+  const { kpis, daily, monthly } = useRestaurantPerformance(reviewsTab ? null : chainId, id, start, end, granularity);
 
   const byChannel = useMemo(
     () =>
@@ -110,6 +115,8 @@ export default function RestaurantPerformance() {
     { label: "Année", s: iso(startOfYear(new Date())), e: today },
   ];
 
+  if (wrongChain) return <div role="alert" className="p-6 text-muted-foreground">Ce restaurant n’appartient pas à l’enseigne sélectionnée.</div>;
+
   return (
     <div className="space-y-5 p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -135,7 +142,7 @@ export default function RestaurantPerformance() {
             </div>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        {!reviewsTab && <div className="flex flex-wrap items-center gap-2">
           {presets.map((p) => (
             <Button
               key={p.label}
@@ -150,8 +157,13 @@ export default function RestaurantPerformance() {
           <Input type="date" className="h-8 w-[140px]" value={start} min={MIN_DATE} max={end} onChange={(e) => e.target.value && setPeriod(e.target.value, end)} />
           <span className="text-muted-foreground">→</span>
           <Input type="date" className="h-8 w-[140px]" value={end} min={start} max={today} onChange={(e) => e.target.value && setPeriod(start, e.target.value)} />
-        </div>
+        </div>}
       </div>
+
+      <Tabs value={reviewsTab ? "reviews" : "performance"} onValueChange={(value) => { const next = new URLSearchParams(params); next.set("tab", value); setParams(next, { replace: true }); }}><TabsList><TabsTrigger value="performance">Performance</TabsTrigger><TabsTrigger value="reviews">Avis</TabsTrigger></TabsList></Tabs>
+      {reviewsTab && id && <RestaurantReputation chainId={chainId} restaurantId={id} initialPlatform={params.get("platform") ?? "Toutes"} />}
+
+      {!reviewsTab && <>
 
       {kpis.error && (
         <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
@@ -176,6 +188,7 @@ export default function RestaurantPerformance() {
           <ChannelBreakdownTable rows={byChannel} onOpenChannel={openChannel} />
         </div>
       </div>
+      </>}
     </div>
   );
 }

@@ -17126,6 +17126,47 @@ export type Database = {
           year: number
         }[]
       }
+      get_myli_reputation: {
+        Args: {
+          p_chain_id: string
+          p_end: string
+          p_include_revenue?: boolean
+          p_platform?: string
+          p_restaurant_ids: string[]
+          p_start: string
+        }
+        Returns: Json
+      }
+      get_myli_reputation_coverage: {
+        Args: {
+          p_chain_id: string
+          p_end: string
+          p_platform?: string
+          p_restaurant_ids: string[]
+          p_start: string
+        }
+        Returns: Json
+      }
+      get_myli_reputation_revenue: {
+        Args: {
+          p_chain_id: string
+          p_end: string
+          p_restaurant_ids: string[]
+          p_start: string
+        }
+        Returns: Json
+      }
+      get_myli_restaurant_reputation: {
+        Args: {
+          p_chain_id: string
+          p_end: string
+          p_platform?: string
+          p_restaurant_id: string
+          p_start: string
+          p_weeks?: number
+        }
+        Returns: Json
+      }
       get_network_cash_revenue: {
         Args: { p_chain_id: string; p_end_date: string; p_start_date: string }
         Returns: {
@@ -18098,6 +18139,52 @@ export type Database = {
       }
       myli_match_locations: { Args: Record<PropertyKey, never>; Returns: Json }
       myli_norm: { Args: { t: string }; Returns: string }
+      myli_rating_alert: {
+        Args: {
+          p_before: number
+          p_before_count: number
+          p_count: number
+          p_recent: number
+        }
+        Returns: boolean
+      }
+      myli_rating_snapshot: {
+        Args: {
+          p_chain_id: string
+          p_end: string
+          p_platform?: string
+          p_restaurant_ids: string[]
+          p_start: string
+        }
+        Returns: {
+          five_pct: number
+          n1_count: number
+          n1_score: number
+          name: string
+          negative_pct: number
+          previous_count: number
+          previous_score: number
+          restaurant_id: string
+          review_count: number
+          score: number
+        }[]
+      }
+      myli_reputation_scope: {
+        Args: { p_chain_id: string; p_restaurant_ids: string[] }
+        Returns: string[]
+      }
+      myli_theme_alert: {
+        Args: { p_before: number; p_recent: number }
+        Returns: boolean
+      }
+      myli_theme_family: { Args: { p_category: string }; Returns: string }
+      myli_theme_mentions: {
+        Args: { p_absa: Json }
+        Returns: {
+          family: string
+          sentiment: string
+        }[]
+      }
       myli_update_absa: {
         Args: { p_group: number; p_rows: Json }
         Returns: number
