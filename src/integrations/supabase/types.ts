@@ -7591,8 +7591,11 @@ export type Database = {
       chataigne_channel_fees: {
         Row: {
           chain_id: string
+          chataigne_fee_basis: string
           chataigne_fee_eur: number
           chataigne_fee_tiers: Json | null
+          grace_max_fee: number | null
+          grace_until: string | null
           note: string | null
           stripe_fixed_eur: number
           stripe_pct: number
@@ -7601,8 +7604,11 @@ export type Database = {
         ComputedFields: never
         Insert: {
           chain_id: string
+          chataigne_fee_basis?: string
           chataigne_fee_eur: number
           chataigne_fee_tiers?: Json | null
+          grace_max_fee?: number | null
+          grace_until?: string | null
           note?: string | null
           stripe_fixed_eur: number
           stripe_pct: number
@@ -7610,8 +7616,11 @@ export type Database = {
         }
         Update: {
           chain_id?: string
+          chataigne_fee_basis?: string
           chataigne_fee_eur?: number
           chataigne_fee_tiers?: Json | null
+          grace_max_fee?: number | null
+          grace_until?: string | null
           note?: string | null
           stripe_fixed_eur?: number
           stripe_pct?: number
@@ -8158,6 +8167,7 @@ export type Database = {
           chain_id: string
           note: string | null
           updated_at: string
+          vat_chataigne: number
           vat_customer_fees: number
           vat_items: number
           vat_uber_direct: number
@@ -8167,6 +8177,7 @@ export type Database = {
           chain_id: string
           note?: string | null
           updated_at?: string
+          vat_chataigne?: number
           vat_customer_fees: number
           vat_items: number
           vat_uber_direct: number
@@ -8175,6 +8186,7 @@ export type Database = {
           chain_id?: string
           note?: string | null
           updated_at?: string
+          vat_chataigne?: number
           vat_customer_fees?: number
           vat_items?: number
           vat_uber_direct?: number
@@ -15441,6 +15453,10 @@ export type Database = {
         Args: { p_flat: number; p_orders: number; p_tiers: Json }
         Returns: number
       }
+      chataigne_fee_flat_rate: {
+        Args: { p_flat: number; p_orders: number; p_tiers: Json }
+        Returns: number
+      }
       delete_email: {
         Args: { message_id: number; queue_name: string }
         Returns: boolean
@@ -16055,10 +16071,14 @@ export type Database = {
       get_chataigne_delivery_gain_settings: {
         Args: { p_chain_id: string }
         Returns: {
+          chataigne_fee_basis: string
           chataigne_fee_eur: number
           chataigne_fee_tiers: Json
+          grace_max_fee: number
+          grace_until: string
           stripe_fixed_eur: number
           stripe_pct: number
+          vat_chataigne: number
           vat_customer_fees: number
           vat_items: number
           vat_note: string
