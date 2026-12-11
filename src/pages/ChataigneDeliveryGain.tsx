@@ -29,6 +29,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DeliveryGainTimeline } from "@/components/chataigne/DeliveryGainTimeline";
+import { RecoBadge, RecoSheet, RECO_STATUS_TIP, useRecoSummary } from "@/components/chataigne/DeliveryRecommendation";
 
 const eur = (v: number | null | undefined, sign = false) => {
   if (v == null || !Number.isFinite(v)) return "—";
@@ -831,6 +832,14 @@ export default function ChataigneDeliveryGain() {
     enabled: !!restaurantIds && restaurantIds.length > 0,
   });
 
+  // Recommandations par restaurant (seulement les enseignes réglées) : fenêtre fixe, indépendante de la période affichée.
+  const { data: reco } = useRecoSummary(selectedChainId, restaurantIds);
+  const [recoId, setRecoId] = useState<string | null>(null);
+  const recoRates = useMemo(
+    () => (settings?.vatItems != null && settings.vatFees != null && settings.stripePct != null ? { vatItems: settings.vatItems, vatFees: settings.vatFees, paymentPct: settings.stripePct } : null),
+    [settings],
+  );
+
   const totals = useMemo(() => deliveryGainTotals(data ?? []), [data]);
   const hasUber = totals.pricedOrders > 0;
   const hasFees = totals.netDelivery != null;
@@ -903,7 +912,7 @@ export default function ChataigneDeliveryGain() {
     XLSX.writeFile(wb, `reste-livraison-whatsapp_${tax}_${scope === "all" ? "toutes-commandes" : "sans-offre"}_${start}_${end}.xlsx`);
   };
 
-  const colCount = cols.length + 2;
+  const colCount = cols.length + 2 + (reco ? 1 : 0);
 
   return (
     <AppLayout>
@@ -1055,6 +1064,11 @@ export default function ChataigneDeliveryGain() {
                               Restaurant {arrow("name")}
                             </button>
                           </TableHead>
+                          {reco && (
+                            <HeadTip col={{ label: "Recommandation", tip: `Sur les commandes livrées du ${format(new Date(reco.window.start), "d MMM", { locale: fr })} au ${format(new Date(reco.window.end), "d MMM", { locale: fr })}, quelle que soit la période choisie en haut. ${RECO_STATUS_TIP.fix} ${RECO_STATUS_TIP.watch}` }} className="text-left">
+                              Recommandation
+                            </HeadTip>
+                          )}
                           <HeadTip col={{ label: "Cmd", tip: scope === "all" ? "Commandes livrées dont la course Uber Direct est connue, offre neutralisée : tous les montants de la ligne portent sur ces commandes." : "Commandes livrées sans offre client dont la course Uber Direct est connue : tous les montants de la ligne portent sur ces commandes." }}>
                             <button type="button" onClick={() => onSort("orders")} className="inline-flex items-center gap-1">Cmd {arrow("orders")}</button>
                           </HeadTip>
@@ -1084,6 +1098,11 @@ export default function ChataigneDeliveryGain() {
                                     {r.restaurant_name}
                                   </span>
                                 </TableCell>
+                                {reco && (
+                                  <TableCell className="whitespace-nowrap">
+                                    <RecoBadge status={reco.byRestaurant.get(r.restaurant_id)?.status} onOpen={() => setRecoId(r.restaurant_id)} />
+                                  </TableCell>
+                                )}
                                 <TableCell className="whitespace-nowrap text-right tabular-nums">
                                   {int(hasUber ? r.real_orders : r.orders)}
                                   {hasUber && without > 0 && (
@@ -1121,6 +1140,13 @@ export default function ChataigneDeliveryGain() {
                   Avec 1 à 3 commandes, un restaurant peut varier beaucoup d'une semaine à l'autre.
                 </p>
               </section>
+
+              <RecoSheet
+                restaurant={recoId ? reco?.byRestaurant.get(recoId) ?? null : null}
+                summary={reco}
+                rates={recoRates}
+                onClose={() => setRecoId(null)}
+              />
 
               {/* ---------------- Par offre ---------------- */}
               {restaurantIds && <OffersView start={start} end={end} restaurantIds={restaurantIds} scope={scope} tax={tax} />}
