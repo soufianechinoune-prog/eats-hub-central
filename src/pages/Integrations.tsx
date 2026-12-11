@@ -41,6 +41,7 @@ import { toast } from "@/hooks/use-toast";
 import { SplashResilientBackfillCard } from "@/components/integrations/SplashResilientBackfillCard";
 import { SplashReconciliationCard } from "@/components/integrations/SplashReconciliationCard";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { isPOSSyncStale } from "@/lib/posConnectionHealth";
 
 export default function Integrations() {
   const navigate = useNavigate();
@@ -236,9 +237,9 @@ export default function Integrations() {
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">Logiciel de caisse</h2>
           {activeConnection && (
-            <Badge variant="default" className="gap-1">
+            <Badge variant={activeConnection.last_sync_error != null ? "destructive" : "default"} className="gap-1">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              {activeConnection.connector?.name ?? "Caisse"} connectée
+              {activeConnection.last_sync_error != null ? "Connexion à refaire" : `${activeConnection.connector?.name ?? "Caisse"} connectée`}
             </Badge>
           )}
         </div>
@@ -251,6 +252,7 @@ export default function Integrations() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {sortedConnectors.map((c) => {
               const isActive = c.id === activeConnectorId;
+              const hasSyncError = isActive && activeConnection?.last_sync_error != null;
               const isComingSoon = c.status === "coming_soon";
               return (
                 <Card
@@ -292,9 +294,9 @@ export default function Integrations() {
                         </div>
                       </div>
                       {isActive ? (
-                        <Badge variant="default" className="gap-1">
+                        <Badge variant={hasSyncError ? "destructive" : "default"} className="gap-1">
                           <CheckCircle2 className="h-3 w-3" />
-                          Connectée
+                          {hasSyncError ? "Connexion à refaire" : "Connectée"}
                         </Badge>
                       ) : isComingSoon ? (
                         <Badge variant="secondary" className="gap-1">
@@ -308,13 +310,26 @@ export default function Integrations() {
                     <CardDescription className="min-h-[40px]">
                       {c.description}
                     </CardDescription>
+                    {hasSyncError && (
+                      <p className="text-sm text-destructive" role="status">
+                        {activeConnection.last_sync_error}
+                        {activeConnection.last_sync_error_at && (
+                          <> — depuis {formatDistanceToNow(new Date(activeConnection.last_sync_error_at), { locale: fr })}</>
+                        )}
+                      </p>
+                    )}
                     {isActive && activeConnection?.last_sync_at && (
-                      <p className="text-xs text-muted-foreground">
+                      <p className={`text-xs ${isPOSSyncStale(activeConnection.last_sync_at) ? "text-warning" : "text-muted-foreground"}`}>
                         Dernière synchro :{" "}
                         {formatDistanceToNow(new Date(activeConnection.last_sync_at), {
                           addSuffix: true,
                           locale: fr,
                         })}
+                        {isPOSSyncStale(activeConnection.last_sync_at) && (
+                          <> ({new Date(activeConnection.last_sync_at).toLocaleString("fr-FR", {
+                            timeZone: "Europe/Paris", dateStyle: "short", timeStyle: "short",
+                          })})</>
+                        )}
                       </p>
                     )}
                     {isActive && !activeConnection?.last_sync_at && (
@@ -356,11 +371,11 @@ export default function Integrations() {
                             : "Backfill 24 mois"}
                         </Button>
                         <Button
-                          variant="outline"
+                          variant={hasSyncError ? "destructive" : "outline"}
                           size="sm"
                           onClick={() => handleOpenConnect(c)}
                         >
-                          Modifier
+                          {hasSyncError ? "Mettre à jour les identifiants" : "Modifier"}
                         </Button>
                         <AlertDialog>
                           <AlertDialogTrigger asChild>

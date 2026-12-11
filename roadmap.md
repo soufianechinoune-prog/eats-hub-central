@@ -1,5 +1,10 @@
 # Roadmap — Données clients Chataigne (5 chantiers)
 
+## État de connexion Splash
+- [x] Ajouter les dates et erreurs sans modifier les données existantes.
+- [x] Enregistrer les échecs et réussites dans les deux modes de synchronisation ; fonction redéployée.
+- [x] Afficher les alertes dans Intégrations et le layout ; quatre tests unitaires, six scénarios serveur et parcours connecté vérifiés avec erreurs simulées sans modification des connexions réelles.
+
 ## Thèmes des avis Myli
 - [x] Champs ABSA et checkpoints dédiés ajoutés ; synchronisation enrichie déployée, six tests réussis, rattrapage lancé (1 200 avis enrichis au premier contrôle). Le cron existant poursuit les deux rattrapages et se supprime quand les deux groupes sont terminés.
 

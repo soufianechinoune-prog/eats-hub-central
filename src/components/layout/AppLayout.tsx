@@ -10,6 +10,10 @@ import { supabase } from "@/integrations/supabase/client";
 import { useUserRole } from "@/hooks/useUserRole";
 import { Button } from "@/components/ui/button";
 import { LogOut } from "lucide-react";
+import { Link } from "react-router-dom";
+import { formatDistanceToNow } from "date-fns";
+import { fr } from "date-fns/locale";
+import { useActiveChainPOSConnection } from "@/hooks/usePOSConnectors";
 
 
 interface AppLayoutProps {
@@ -20,6 +24,7 @@ export const AppLayout = ({ children }: AppLayoutProps) => {
   const { selectedChainId } = useAnalyticsContext();
   const { data: role } = useUserRole();
   const isReportsManager = role === "reports_manager";
+  const { data: posConnection } = useActiveChainPOSConnection();
 
 
   // Fetch active chain name
@@ -68,6 +73,18 @@ export const AppLayout = ({ children }: AppLayoutProps) => {
             )}
           </header>
           <div className="p-6">
+            {posConnection?.connector_id === "splash360" && posConnection.last_sync_error != null && (
+              <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+                <p>
+                  La caisse Splash ne se synchronise plus depuis {posConnection.last_sync_error_at
+                    ? formatDistanceToNow(new Date(posConnection.last_sync_error_at), { locale: fr })
+                    : "une durée inconnue"} : le CA caisse n'est plus à jour.
+                </p>
+                <Button asChild variant="outline" size="sm" className="border-destructive/30 text-destructive">
+                  <Link to="/settings/integrations">Reconnecter</Link>
+                </Button>
+              </div>
+            )}
             {children}
           </div>
         </main>

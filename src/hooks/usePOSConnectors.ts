@@ -30,6 +30,9 @@ export type ChainPOSConnection = {
   credentials: Record<string, string>;
   connected_at: string;
   last_sync_at: string | null;
+  last_sync_error: string | null;
+  last_sync_error_at: string | null;
+  last_sync_ok_at: string | null;
 };
 
 /** Catalogue de toutes les caisses disponibles dans la plateforme. */
@@ -101,6 +104,9 @@ export function useSyncPOS() {
       queryClient.invalidateQueries({ queryKey: ["overview-stats"] });
       queryClient.invalidateQueries({ queryKey: ["network-stats-restaurants"] });
       queryClient.invalidateQueries({ queryKey: ["network-stats-sales-prev"] });
+    },
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: ["chain_pos_connection"] });
     },
   });
 }

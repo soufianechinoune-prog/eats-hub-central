@@ -7314,6 +7314,9 @@ export type Database = {
           id: string
           is_active: boolean
           last_sync_at: string | null
+          last_sync_error: string | null
+          last_sync_error_at: string | null
+          last_sync_ok_at: string | null
           updated_at: string
         }
         ComputedFields: never
@@ -7328,6 +7331,9 @@ export type Database = {
           id?: string
           is_active?: boolean
           last_sync_at?: string | null
+          last_sync_error?: string | null
+          last_sync_error_at?: string | null
+          last_sync_ok_at?: string | null
           updated_at?: string
         }
         Update: {
@@ -7341,6 +7347,9 @@ export type Database = {
           id?: string
           is_active?: boolean
           last_sync_at?: string | null
+          last_sync_error?: string | null
+          last_sync_error_at?: string | null
+          last_sync_ok_at?: string | null
           updated_at?: string
         }
         Relationships: [

@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { splashHealthUpdate } from "./connectionHealth.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -97,6 +98,7 @@ async function runSync(opts: {
   splashIds: number[];
   networkOnly: boolean;
   chainId: string;
+  onError?: (error: unknown) => void;
   dayList?: number[]; // override pour scope=today
 }): Promise<number> {
   const { supabase, token, year, month, granularity, splashIds, networkOnly, chainId } = opts;
@@ -136,6 +138,7 @@ async function runSync(opts: {
             if (restoUuid) row.restaurant_id = restoUuid;
             rowsToUpsert.push(row);
           } catch (_e) {
+            opts.onError?.(_e);
             // skip
           }
         }
@@ -150,6 +153,7 @@ async function runSync(opts: {
       .from("splash360_daily_sales")
       .upsert(chunk, { onConflict: "chain_id,restaurant_splash_id,date,granularity,platform" });
     if (!error) inserted += chunk.length;
+    else opts.onError?.(new Error(error.message));
   }
   return inserted;
 }
@@ -157,6 +161,7 @@ async function runSync(opts: {
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
+  let recordConnectionFailure: ((error: unknown) => Promise<void>) | undefined;
   try {
     const body = await req.json().catch(() => ({}));
     let {
@@ -180,6 +185,17 @@ serve(async (req) => {
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
+
+    const saveHealth = async (connectionId: string, error: unknown | null) => {
+      const { error: writeError } = await supabaseAdmin
+        .from("chain_pos_connections")
+        .update(splashHealthUpdate(error))
+        .eq("id", connectionId);
+      if (writeError) console.error("[Splash360] État de connexion non enregistré:", writeError.message);
+    };
+    if (mode === "sync" && chain_connection_id) {
+      recordConnectionFailure = (error) => saveHealth(chain_connection_id, error);
+    }
 
     // ─── MODE: sync_all_active (cron) ─────────────────────────────────────
     // scope=today : J et J-1 uniquement (rapide, peu d'appels API)
@@ -242,6 +258,7 @@ serve(async (req) => {
       for (const conn of connections ?? []) {
         const creds = (conn.credentials ?? {}) as Record<string, string>;
         if (!creds.email || !creds.password) {
+          await saveHealth(conn.id, new Error("Identifiants Splash manquants"));
           results.push({ chain_id: conn.chain_id, skipped: true, reason: "missing creds" });
           continue;
         }
@@ -265,6 +282,8 @@ serve(async (req) => {
               );
           }
 
+          let syncError: unknown | null = null;
+          const onError = (error: unknown) => { syncError ??= error; };
           let inserted = await runSync({
             supabase: supabaseAdmin,
             token,
@@ -274,6 +293,7 @@ serve(async (req) => {
             splashIds,
             networkOnly: false,
             chainId: conn.chain_id,
+            onError,
             dayList: scope === "today" ? todayDayList : undefined,
           });
           if (scope === "today" && prevMonthLastDay) {
@@ -286,6 +306,7 @@ serve(async (req) => {
               splashIds,
               networkOnly: false,
               chainId: conn.chain_id,
+              onError,
               dayList: [prevMonthLastDay.day],
             });
           }
@@ -308,17 +329,21 @@ serve(async (req) => {
               splashIds,
               networkOnly: false,
               chainId: conn.chain_id,
+              onError,
               dayList: prevDays,
             });
           }
 
-          await supabaseAdmin
-            .from("chain_pos_connections")
-            .update({ last_sync_at: new Date().toISOString() })
-            .eq("id", conn.id);
+          // Preserve the existing partial-sync timestamp without claiming a full success.
+          if (syncError !== null) {
+            await supabaseAdmin.from("chain_pos_connections")
+              .update({ last_sync_at: new Date().toISOString() }).eq("id", conn.id);
+          }
+          await saveHealth(conn.id, syncError);
 
           results.push({ chain_id: conn.chain_id, scope, inserted });
         } catch (e: any) {
+          await saveHealth(conn.id, e);
           results.push({ chain_id: conn.chain_id, error: e.message });
         }
       }
@@ -352,6 +377,7 @@ serve(async (req) => {
     password = password || Deno.env.get("SPLASH_PASSWORD");
 
     if (!email || !password) {
+      await recordConnectionFailure?.(new Error("Identifiants Splash manquants"));
       return new Response(
         JSON.stringify({ error: "email/password manquants (body, chain_connection_id ou secrets SPLASH_EMAIL/SPLASH_PASSWORD)" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -505,6 +531,7 @@ serve(async (req) => {
           .from("chain_pos_connections")
           .update({ last_sync_at: new Date().toISOString() })
           .eq("id", chain_connection_id);
+        await saveHealth(chain_connection_id, errors.length > 0 ? new Error(errors[0].error) : null);
       }
 
       return new Response(
@@ -529,6 +556,7 @@ serve(async (req) => {
     );
 
   } catch (error: any) {
+    await recordConnectionFailure?.(error);
     console.error("[Splash360] Erreur:", error.message);
     return new Response(
       JSON.stringify({ error: error.message }),

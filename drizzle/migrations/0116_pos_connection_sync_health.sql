@@ -1,0 +1,1 @@
+ALTER TABLE public.chain_pos_connections ADD COLUMN last_sync_error text, ADD COLUMN last_sync_error_at timestamptz, ADD COLUMN last_sync_ok_at timestamptz;
